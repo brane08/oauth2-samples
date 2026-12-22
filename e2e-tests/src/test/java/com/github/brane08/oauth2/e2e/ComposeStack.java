@@ -38,8 +38,17 @@ public final class ComposeStack implements BeforeAllCallback {
     private static final boolean BUILD = Boolean.parseBoolean(System.getProperty("e2e.build", "true"));
     private static final Duration STARTUP = Duration.ofMinutes(6);
 
+    /**
+     * docker-compose.yml has no default secrets. A managed (throw-away) stack gets these; an
+     * external one uses the root .env, as `docker compose up` did.
+     */
+    static final Map<String, String> SECRETS = EXTERNAL ? dotEnv() : Map.of(
+            "POSTGRES_PASSWORD", "e2e-postgres-password",
+            "MONGO_PASSWORD", "e2e-mongo-password",
+            "DEFAULT_CLIENT_SECRET", "e2e-client-secret");
+
     private static final List<String> MODULES =
-            List.of("oauth2-server", "sso-gateway-mvc", "sso-client1", "sso-client2", "sso-client3");
+            List.of("oauth2-server", "sso-gateway-mvc", "sso-gateway", "sso-client1", "sso-client2", "sso-client3");
 
     @Override
     public void beforeAll(ExtensionContext context) {
@@ -98,10 +107,28 @@ public final class ComposeStack implements BeforeAllCallback {
     }
 
     private static void ensureCerts() throws IOException, InterruptedException {
-        if (Files.exists(ROOT.resolve("certs/ca.pem")) && Files.exists(ROOT.resolve("certs/services.p12"))) {
-            return;
+        if (!Files.exists(ROOT.resolve("certs/ca.pem")) || !Files.exists(ROOT.resolve("certs/services.p12"))
+                || !serviceCertCovers("sso-flux.example.local")) {
+            run(ROOT.resolve("certs"), Duration.ofMinutes(1), Map.of(), "bash", "generate-certs.sh");
+        } else if (!Files.exists(ROOT.resolve("certs/sso-assertion.key"))) {
+            run(ROOT.resolve("certs"), Duration.ofMinutes(1), Map.of(), "bash", "generate-assertion-key.sh");
         }
-        run(ROOT.resolve("certs"), Duration.ofMinutes(1), Map.of(), "bash", "generate-certs.sh");
+    }
+
+    /** Certificates from before a host was added lack its SAN: regenerate them then. */
+    private static boolean serviceCertCovers(String host) throws IOException {
+        Path crt = ROOT.resolve("certs/services.crt");
+        if (!Files.exists(crt)) {
+            return false;
+        }
+        try (var in = Files.newInputStream(crt)) {
+            var cert = (java.security.cert.X509Certificate) java.security.cert.CertificateFactory.getInstance("X.509")
+                    .generateCertificate(in);
+            var names = cert.getSubjectAlternativeNames();
+            return names != null && names.stream().anyMatch(name -> host.equals(name.get(1)));
+        } catch (java.security.cert.CertificateException ex) {
+            return false;
+        }
     }
 
     private static void ensureJars() throws IOException {
@@ -119,7 +146,7 @@ public final class ComposeStack implements BeforeAllCallback {
         }
     }
 
-    /** Healthchecks only prove the ports are open; wait until httpd proxies and the auth server answers. */
+    /** Readiness is per container; wait until httpd proxies to both gateways and the auth server answers. */
     static void awaitReady() throws InterruptedException {
         Instant deadline = Instant.now().plus(STARTUP);
         Browser probe = new Browser();
@@ -128,10 +155,11 @@ public final class ComposeStack implements BeforeAllCallback {
             try {
                 HttpResponse<String> discovery = probe.get(Urls.AUTH + "/.well-known/openid-configuration");
                 HttpResponse<String> edge = probe.get(Urls.SSO + "/home");
-                if (discovery.statusCode() == 200 && edge.statusCode() < 500) {
+                HttpResponse<String> fluxEdge = probe.get(Urls.SSO_FLUX + "/home");
+                if (discovery.statusCode() == 200 && edge.statusCode() < 500 && fluxEdge.statusCode() < 500) {
                     return;
                 }
-                last = "discovery=" + discovery.statusCode() + " edge=" + edge.statusCode();
+                last = "discovery=" + discovery.statusCode() + " edge=" + edge.statusCode() + " flux=" + fluxEdge.statusCode();
             } catch (IOException ex) {
                 last = ex.toString();
             }
@@ -196,8 +224,31 @@ public final class ComposeStack implements BeforeAllCallback {
                 .findFirst().orElse("");
     }
 
+    /** KEY=VALUE lines of the root .env (empty if there is none). */
+    private static Map<String, String> dotEnv() {
+        Path file = ROOT.resolve(".env");
+        if (!Files.exists(file)) {
+            return Map.of();
+        }
+        try {
+            Map<String, String> values = new java.util.HashMap<>();
+            for (String line : Files.readAllLines(file)) {
+                String trimmed = line.strip();
+                int eq = trimmed.indexOf('=');
+                if (!trimmed.startsWith("#") && eq > 0) {
+                    values.put(trimmed.substring(0, eq).strip(), trimmed.substring(eq + 1).strip());
+                }
+            }
+            return Map.copyOf(values);
+        } catch (IOException ex) {
+            throw new IllegalStateException("cannot read " + file, ex);
+        }
+    }
+
     private static String output(String... command) throws IOException, InterruptedException {
-        Process process = new ProcessBuilder(command).directory(ROOT.toFile()).redirectErrorStream(true).start();
+        ProcessBuilder builder = new ProcessBuilder(command).directory(ROOT.toFile()).redirectErrorStream(true);
+        builder.environment().putAll(SECRETS);
+        Process process = builder.start();
         String out = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         if (!process.waitFor(1, TimeUnit.MINUTES) || process.exitValue() != 0) {
             throw new IllegalStateException(String.join(" ", command) + " failed: " + out);
@@ -246,7 +297,8 @@ public final class ComposeStack implements BeforeAllCallback {
             throws IOException, InterruptedException {
         List<String> command = new ArrayList<>(List.of("docker", "compose", "-p", PROJECT));
         command.addAll(List.of(args));
-        Map<String, String> environment = new java.util.HashMap<>(env);
+        Map<String, String> environment = new java.util.HashMap<>(SECRETS);
+        environment.putAll(env);
         environment.putIfAbsent("APP_IMAGE_TARGET", "prebuilt");
         run(ROOT, timeout, environment, command.toArray(String[]::new));
     }

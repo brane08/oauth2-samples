@@ -64,6 +64,14 @@ final class Browser {
         cookies.getCookieStore().add(URI.create(Urls.AUTH), cookie);
     }
 
+    /** Forgets a cookie on every host, as if it had expired. */
+    void removeCookie(String name) {
+        var store = cookies.getCookieStore();
+        store.getCookies().stream().filter(c -> c.getName().equals(name)).toList()
+                .forEach(c -> store.getURIs().forEach(uri -> store.remove(uri, c)));
+        store.getCookies().stream().filter(c -> c.getName().equals(name)).toList().forEach(c -> store.remove(null, c));
+    }
+
     boolean hasCookie(String name) {
         return cookies.getCookieStore().getCookies().stream().anyMatch(c -> c.getName().equals(name));
     }

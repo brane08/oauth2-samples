@@ -4,9 +4,15 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.Signature;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
@@ -28,24 +34,48 @@ abstract class E2eTest {
         return json(new String(Base64.getUrlDecoder().decode(payload), StandardCharsets.UTF_8));
     }
 
-    /** A GATEWAY_SSO assertion as the gateway signs it: HS256, iss/aud/sub/exp, valid for five minutes. */
+    /** A GATEWAY_SSO assertion as the gateway signs it: RS256 with certs/sso-assertion.key, 60s, unique jti. */
     static String ssoAssertion(String user) {
-        return ssoAssertion(user, Urls.SSO_ASSERTION_SECRET, Instant.now().plusSeconds(300));
+        return ssoAssertion(user, gatewayKey(), Instant.now().plusSeconds(60));
     }
 
-    static String ssoAssertion(String user, String secret, Instant expiresAt) {
+    static String ssoAssertion(String user, PrivateKey key, Instant expiresAt) {
         var claims = JSON.createObjectNode()
                 .put("iss", "sso-gateway").put("aud", "oauth2-server").put("sub", user)
                 .put("iat", Instant.now().getEpochSecond()).put("exp", expiresAt.getEpochSecond())
                 .put("jti", UUID.randomUUID().toString());
         Base64.Encoder b64 = Base64.getUrlEncoder().withoutPadding();
-        String signingInput = b64.encodeToString("{\"alg\":\"HS256\"}".getBytes(StandardCharsets.UTF_8))
+        String signingInput = b64.encodeToString("{\"alg\":\"RS256\"}".getBytes(StandardCharsets.UTF_8))
                 + "." + b64.encodeToString(JSON.writeValueAsBytes(claims));
         try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            return signingInput + "." + b64.encodeToString(mac.doFinal(signingInput.getBytes(StandardCharsets.US_ASCII)));
-        } catch (java.security.GeneralSecurityException ex) {
+            Signature signature = Signature.getInstance("SHA256withRSA");
+            signature.initSign(key);
+            signature.update(signingInput.getBytes(StandardCharsets.US_ASCII));
+            return signingInput + "." + b64.encodeToString(signature.sign());
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    /** The stack's assertion signing key, as the gateway container reads it. */
+    static PrivateKey gatewayKey() {
+        try {
+            String pem = Files.readString(ComposeStack.ROOT.resolve("certs/sso-assertion.key"));
+            String body = pem.replaceAll("-----(BEGIN|END) PRIVATE KEY-----", "");
+            return KeyFactory.getInstance("RSA").generatePrivate(
+                    new PKCS8EncodedKeySpec(Base64.getMimeDecoder().decode(body)));
+        } catch (IOException | GeneralSecurityException ex) {
+            throw new IllegalStateException("certs/sso-assertion.key: " + ex.getMessage(), ex);
+        }
+    }
+
+    /** A key the stack has never seen, as an attacker would have. */
+    static PrivateKey foreignKey() {
+        try {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+            generator.initialize(2048);
+            return generator.generateKeyPair().getPrivate();
+        } catch (GeneralSecurityException ex) {
             throw new IllegalStateException(ex);
         }
     }

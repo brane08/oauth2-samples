@@ -21,4 +21,4 @@ sas:
 
 sso:
   assertion:
-    secret: "test-assertion-secret-0123456789abcdef"
+    public-key: "classpath:sso-assertion-test.pub"

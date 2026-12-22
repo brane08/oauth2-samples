@@ -1,7 +1,9 @@
 package com.github.brane08.oauth2.sso.web;
 
-import com.github.brane08.oauth2.sso.assertion.SsoAssertionProperties;
-import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
+import com.github.brane08.oauth2.sso.assertion.PemKeys;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionIssuer;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionVerifier;
+import org.springframework.core.io.ClassPathResource;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -23,15 +25,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SsoCookieTransformationFilterTests {
 
     private static final Instant NOW = Instant.parse("2026-01-01T10:00:00Z");
-    private static final SsoAssertionProperties PROPERTIES = new SsoAssertionProperties(
-            "unit-test-secret-0123456789abcdefgh", "sso-gateway", "oauth2-server", Duration.ofMinutes(5));
+    private static final SsoAssertionIssuer ISSUER = new SsoAssertionIssuer(
+            PemKeys.privateKey(new ClassPathResource("sso-assertion-test.key")),
+            "sso-gateway", "oauth2-server", Duration.ofSeconds(60), Clock.fixed(NOW, ZoneOffset.UTC));
 
-    private final SsoAssertions assertions = at(NOW);
-    private final SsoCookieTransformationFilter filter = new SsoCookieTransformationFilter(assertions);
-
-    private static SsoAssertions at(Instant instant) {
-        return new SsoAssertions(PROPERTIES, Clock.fixed(instant, ZoneOffset.UTC));
-    }
+    private final SsoCookieTransformationFilter filter = new SsoCookieTransformationFilter(ISSUER);
+    /** What the auth server would do with the cookie. */
+    private final SsoAssertionVerifier authServer = new SsoAssertionVerifier(
+            PemKeys.publicKey(new ClassPathResource("sso-assertion-test.pub")),
+            "sso-gateway", "oauth2-server", Clock.fixed(NOW, ZoneOffset.UTC));
 
     @AfterEach
     void clear() {
@@ -48,7 +50,7 @@ class SsoCookieTransformationFilterTests {
 
     private String issuedFor(MockHttpServletRequest request) throws Exception {
         Cookie cookie = run(request).getCookie("GATEWAY_SSO");
-        return cookie == null ? null : assertions.verify(cookie.getValue());
+        return cookie == null ? null : authServer.verifyOnce(cookie.getValue());
     }
 
     @Test
@@ -60,8 +62,8 @@ class SsoCookieTransformationFilterTests {
 
         assertThat(cookie).isNotNull();
         assertThat(cookie.getValue()).as("not the bare username").isNotEqualTo("user1");
-        assertThat(assertions.verify(cookie.getValue())).isEqualTo("user1");
-        assertThat(cookie.getMaxAge()).isEqualTo(300);
+        assertThat(authServer.verifyOnce(cookie.getValue())).isEqualTo("user1");
+        assertThat(cookie.getMaxAge()).isEqualTo(60);
         assertThat(cookie.isHttpOnly()).isTrue();
         assertThat(cookie.getSecure()).isTrue();
         assertThat(cookie.getPath()).isEqualTo("/");
@@ -88,30 +90,16 @@ class SsoCookieTransformationFilterTests {
     }
 
     @Test
-    void freshAssertionForTheSameUserIsLeftAlone() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/mvc/page");
-        request.addHeader("X-SSO-Token", "user1");
-        request.setCookies(new Cookie("GATEWAY_SSO", assertions.issue("user1")));
-
-        assertThat(run(request).getCookie("GATEWAY_SSO")).isNull();
-    }
-
-    @Test
-    void plainForgedStaleOrOtherUsersAssertionIsReplaced() throws Exception {
-        String[] existing = {
-                "user1",                                                  // the old, unsigned format
-                at(NOW).issue("admin"),                                   // another user's assertion
-                at(NOW.minusSeconds(151)).issue("user1"),                 // past half its lifetime
-                new SsoAssertions(new SsoAssertionProperties("a-different-secret-0123456789abcdef",
-                        "sso-gateway", "oauth2-server", Duration.ofMinutes(5))).issue("user1"),
-                null
-        };
+    void everyUnauthenticatedRequestGetsANewAssertionWhateverItCarries() throws Exception {
+        String[] existing = {ISSUER.issue("user1"), "user1", ISSUER.issue("admin"), null};
         for (String value : existing) {
             MockHttpServletRequest request = new MockHttpServletRequest("GET", "/mvc/page");
             request.addHeader("X-SSO-Token", "user1");
             request.setCookies(new Cookie("GATEWAY_SSO", value));
 
-            assertThat(issuedFor(request)).as(String.valueOf(value)).isEqualTo("user1");
+            Cookie issued = run(request).getCookie("GATEWAY_SSO");
+            assertThat(issued.getValue()).as(String.valueOf(value)).isNotEqualTo(value);
+            assertThat(authServer.verifyOnce(issued.getValue())).isEqualTo("user1");
         }
     }
 

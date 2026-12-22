@@ -29,6 +29,11 @@ class SsoClient2ApplicationTests {
     }
 
     @Test
+    void healthIsOpenForTheContainerHealthcheck() {
+        client.get().uri("/actuator/health").exchange().expectStatus().isOk();
+    }
+
+    @Test
     void apiAnswersAuthenticatedCaller() {
         client.mutateWith(mockJwt()).get().uri("/api").exchange()
                 .expectStatus().isOk()

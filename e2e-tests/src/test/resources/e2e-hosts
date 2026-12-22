@@ -1,4 +1,5 @@
 127.0.0.1 localhost
 127.0.0.1 auth.example.local
 127.0.0.1 sso.example.local
+127.0.0.1 sso-flux.example.local
 127.0.0.1 gateway.example.local

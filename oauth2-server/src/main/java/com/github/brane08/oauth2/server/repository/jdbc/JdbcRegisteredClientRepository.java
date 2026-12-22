@@ -37,6 +37,20 @@ public class JdbcRegisteredClientRepository implements RegisteredClientRepositor
     };
     private static final String DEFAULT_CLIENT_ID = "2e8347f2-ccac-4d03-bc2c-cc733ec4da10";
 
+    /** The gateway behind each edge: sso.example.local (sso-gateway-mvc), sso-flux.example.local (sso-gateway). */
+    static final java.util.List<String> DEFAULT_REDIRECT_URIS = java.util.List.of(
+            "https://gateway.example.local:8078/login/oauth2/code/client-oidc",
+            "https://gateway.example.local:8078/oauth2/code/client-oidc",
+            "https://gateway.example.local:8078/authorized",
+            "https://sso.example.local:8040/login/oauth2/code/client-oidc",
+            "https://sso.example.local:8040/oauth2/code/client-oidc",
+            "https://sso.example.local:8040/authorized",
+            "https://sso-flux.example.local:8041/login/oauth2/code/client-oidc");
+    static final java.util.List<String> DEFAULT_POST_LOGOUT_REDIRECT_URIS = java.util.List.of(
+            "https://sso.example.local:8040/logout",
+            "https://sso.example.local:8040/home",
+            "https://sso-flux.example.local:8041/home");
+
     private final CustomRegisteredClientRepository clientRepository;
     private final JdbcAggregateTemplate aggregateTemplate;
     private final ObjectMapper securityObjectMapper;
@@ -82,7 +96,17 @@ public class JdbcRegisteredClientRepository implements RegisteredClientRepositor
     public void checkAndSaveDefaultClient() {
         RegisteredClient defaultClient = findByClientId(DEFAULT_CLIENT_ID);
         if (defaultClient != null) {
-            log.info("Default client found, skipping init");
+            // a client stored by an older version may lack URIs added since (logout, a second edge)
+            if (defaultClient.getRedirectUris().containsAll(DEFAULT_REDIRECT_URIS)
+                    && defaultClient.getPostLogoutRedirectUris().containsAll(DEFAULT_POST_LOGOUT_REDIRECT_URIS)) {
+                log.info("Default client found, skipping init");
+                return;
+            }
+            this.save(RegisteredClient.from(defaultClient)
+                    .redirectUris(uris -> uris.addAll(DEFAULT_REDIRECT_URIS))
+                    .postLogoutRedirectUris(uris -> uris.addAll(DEFAULT_POST_LOGOUT_REDIRECT_URIS))
+                    .build());
+            log.info("Default client found, added missing redirect URIs");
             return;
         }
 
@@ -99,13 +123,8 @@ public class JdbcRegisteredClientRepository implements RegisteredClientRepositor
                 .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
                 .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
                 .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
-                .redirectUri("https://gateway.example.local:8078/login/oauth2/code/client-oidc")
-                .redirectUri("https://gateway.example.local:8078/oauth2/code/client-oidc")
-                .redirectUri("https://gateway.example.local:8078/authorized")
-                .redirectUri("https://sso.example.local:8040/login/oauth2/code/client-oidc")
-                .redirectUri("https://sso.example.local:8040/oauth2/code/client-oidc")
-                .redirectUri("https://sso.example.local:8040/authorized")
-                .postLogoutRedirectUri("https://sso.example.local:8040/logout")
+                .redirectUris(uris -> uris.addAll(DEFAULT_REDIRECT_URIS))
+                .postLogoutRedirectUris(uris -> uris.addAll(DEFAULT_POST_LOGOUT_REDIRECT_URIS))
                 .scope(OidcScopes.OPENID)
                 .scope(OidcScopes.PROFILE)
                 .tokenSettings(tokenSettings)

@@ -1,0 +1,28 @@
+# Local troubleshooting only (SPRING_PROFILES_ACTIVE=debug): verbose security logging and
+# exception details in error responses.
+server:
+  error:
+    include-exception: true
+    include-stacktrace: always
+    include-message: always
+
+logging:
+  level:
+    root: info
+    "org.springframework.cloud.gateway": info
+    "org.springframework.security": debug
+    "org.springframework.security.oauth2": debug
+    "org.springframework.security.oauth2.client": debug
+    "org.springframework.security.oauth2.core.OAuth2TokenValidator": debug
+    "org.springframework.security.web": debug
+    "org.springframework.security.web.context.HttpSessionSecurityContextRepository": debug
+    "org.springframework.security.web.savedrequest.HttpSessionRequestCache": debug
+    "org.springframework.web": info
+    "org.springframework.web.client.RestTemplate": debug
+
+    "org.springframework.data.mongodb.core.MongoTemplate": info
+
+    "org.springframework.session": info
+    "org.mongodb.spring.session": info
+
+    "com.github.brane08.oauth2.sso": debug

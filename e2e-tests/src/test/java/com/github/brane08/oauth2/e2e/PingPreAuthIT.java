@@ -36,7 +36,7 @@ class PingPreAuthIT extends E2eTest {
         assertThat(home.last().statusCode()).isEqualTo(200);
         assertThat(home.last().body()).contains("gateway home page");
         assertThat(cookies(home.last()))
-                .anyMatch(c -> c.startsWith("GATEWAY_SSO=ey") && c.contains("Domain=example.local") && c.contains("Max-Age=300"))
+                .anyMatch(c -> c.startsWith("GATEWAY_SSO=ey") && c.contains("Domain=example.local") && c.contains("Max-Age=60"))
                 .anyMatch(c -> c.startsWith("GTWYSESSIONID="));
         assertThat(gatewayAssertionSubject(cookies(home.last()))).as("signed assertion for the edge user").isEqualTo("user1");
     }

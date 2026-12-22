@@ -27,11 +27,6 @@ server:
   tomcat:
     accept-count: 300
     redirect-context-root: false
-  error:
-    include-exception: true
-    include-stacktrace: always
-    include-message: always
-
 spring:
   application:
     name: gateway-service-mvc
@@ -79,24 +74,28 @@ spring:
               predicates:
                 - Path=/user**
               filters:
+                - StripGatewayCookies
                 - TokenRelay=
             - id: client1
               uri: https://sso-client1:8081
               predicates:
                 - Path=/mvc/**
               filters:
+                - StripGatewayCookies
                 - TokenRelay=
             - id: client2
               uri: https://sso-client2:8082
               predicates:
                 - Path=/flux/**
               filters:
+                - StripGatewayCookies
                 - TokenRelay=
             - id: client3
               uri: https://sso-client3:8083
               predicates:
                 - Path=/vaadin/**
               filters:
+                - StripGatewayCookies
                 - TokenRelay=
   threads:
     virtual:
@@ -105,23 +104,6 @@ spring:
 logging:
   level:
     root: info
-    "org.springframework.cloud.gateway": info
-    "org.springframework.security": debug
-    "org.springframework.security.oauth2": debug
-    "org.springframework.security.oauth2.client": debug
-    "org.springframework.security.oauth2.core.OAuth2TokenValidator": debug
-    "org.springframework.security.web": debug
-    "org.springframework.security.web.context.HttpSessionSecurityContextRepository": debug
-    "org.springframework.security.web.savedrequest.HttpSessionRequestCache": debug
-    "org.springframework.web": info
-    "org.springframework.web.client.RestTemplate": debug
-
-    "org.springframework.data.mongodb.core.MongoTemplate": info
-
-    "org.springframework.session": info
-    "org.mongodb.spring.session": info
-
-    "com.github.brane08.oauth2.sso": debug
 
 management:
   health:
@@ -130,11 +112,12 @@ management:
     readinessstate:
       enabled: true
 
-# The GATEWAY_SSO cookie is an HS256 assertion signed with this secret, shared with the auth
-# server (at least 32 bytes). There is no default: startup fails until SSO_ASSERTION_SECRET is set.
+# The GATEWAY_SSO cookie is an RS256 assertion signed with this private key (the auth server
+# holds only the public half; certs/generate-assertion-key.sh). Issued fresh on every
+# unauthenticated request and accepted once, so the TTL only has to cover the login redirect.
 sso:
   assertion:
-    secret: "${SSO_ASSERTION_SECRET:}"
+    private-key: "file:${user.dir}/../certs/sso-assertion.key"
     issuer: sso-gateway
     audience: oauth2-server
-    ttl: 5m
+    ttl: 60s

@@ -2,11 +2,13 @@ package com.github.brane08.oauth2.server.filters;
 
 import com.github.brane08.oauth2.server.config.SecurityConfig;
 import com.github.brane08.oauth2.server.config.SkipUrlHttpRequestCache;
-import com.github.brane08.oauth2.sso.assertion.SsoAssertionProperties;
-import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
+import com.github.brane08.oauth2.sso.assertion.PemKeys;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionIssuer;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionVerifier;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -18,6 +20,7 @@ import org.springframework.security.web.authentication.SimpleUrlAuthenticationSu
 import org.springframework.security.web.authentication.session.ChangeSessionIdAuthenticationStrategy;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 
+import java.time.Clock;
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,8 +34,12 @@ class SsoCookieAuthenticationFilterTests {
     private static final String GATEWAY = "https://gw.example";
 
     private final SecurityConfig matchers = new SecurityConfig();
-    private final SsoAssertions assertions = new SsoAssertions(new SsoAssertionProperties(
-            "unit-test-secret-0123456789abcdefgh", "sso-gateway", "oauth2-server", Duration.ofMinutes(5)));
+    private final SsoAssertionIssuer assertions = new SsoAssertionIssuer(
+            PemKeys.privateKey(new ClassPathResource("sso-assertion-test.key")),
+            "sso-gateway", "oauth2-server", Duration.ofSeconds(60), Clock.systemUTC());
+    private final SsoAssertionVerifier verifier = new SsoAssertionVerifier(
+            PemKeys.publicKey(new ClassPathResource("sso-assertion-test.pub")),
+            "sso-gateway", "oauth2-server", Clock.systemUTC());
     private final AuthenticationManager manager = auth -> {
         if ("good".equals(auth.getPrincipal())) {
             return new TestingAuthenticationToken("good", null, "USER");
@@ -46,7 +53,7 @@ class SsoCookieAuthenticationFilterTests {
     }
 
     private SsoCookieAuthenticationFilter filter(boolean redirectInFilter) {
-        return new SsoCookieAuthenticationFilter(manager, assertions, new HttpSessionSecurityContextRepository(),
+        return new SsoCookieAuthenticationFilter(manager, verifier, new HttpSessionSecurityContextRepository(),
                 new ChangeSessionIdAuthenticationStrategy(), new SimpleUrlAuthenticationSuccessHandler("/done"),
                 new SkipUrlHttpRequestCache(), matchers.staticResourcesMatcher(), matchers.publicPathMatcher(),
                 matchers.oauth2ProtectedMatcher(), GATEWAY, redirectInFilter);

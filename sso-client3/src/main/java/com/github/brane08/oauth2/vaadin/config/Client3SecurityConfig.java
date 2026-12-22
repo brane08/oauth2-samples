@@ -41,6 +41,8 @@ public class Client3SecurityConfig {
                 .requestMatchers("/vaadin/VAADIN/**", "/vaadin/vaadin/**", "/vaadin/images/**").permitAll()
                 .requestMatchers(STATIC_PATTERNS).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                // the container healthcheck probes readiness without a token
+                .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                 .anyRequest().authenticated())
             .oauth2ResourceServer(ors -> ors
                 .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));

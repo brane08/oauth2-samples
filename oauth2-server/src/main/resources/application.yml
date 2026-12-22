@@ -26,10 +26,6 @@ server:
         name: "AUTHSESSIONID"
   tomcat:
     accept-count: 250
-  error:
-    include-exception: true
-    include-stacktrace: always
-    include-message: always
 
 spring:
   application:
@@ -56,16 +52,6 @@ spring:
 logging:
   level:
     root: info
-    "org.springframework.security": debug
-    "org.springframework.security.web": debug
-    "org.springframework.security.web.savedrequest": debug
-    #    "org.springframework.security.web.FilterChainProxy": trace
-    "org.springframework.security.oauth2": debug
-    "org.springframework.security.oauth2.server": debug
-    "org.springframework.security.oauth2.core": debug
-    "org.springframework.data.mongodb": info
-    "org.springframework.session.mongodb": info
-    "com.github.brane08.oauth2.server": debug
 
 management:
   health:
@@ -80,10 +66,10 @@ sas:
   issuer: https://auth.example.local:8077
   default-client-secret: "${DEFAULT_CLIENT_SECRET}"
 
-# The GATEWAY_SSO cookie is an HS256 assertion the gateway signs with this shared secret
-# (at least 32 bytes). There is no default: startup fails until SSO_ASSERTION_SECRET is set.
+# The GATEWAY_SSO cookie is an RS256 assertion the gateway signs; this server only holds the
+# public key (certs/generate-assertion-key.sh), so it cannot mint one. Each is accepted once.
 sso:
   assertion:
-    secret: "${SSO_ASSERTION_SECRET:}"
+    public-key: "file:${user.dir}/../certs/sso-assertion.pub"
     issuer: sso-gateway
     audience: oauth2-server

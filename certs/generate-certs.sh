@@ -6,7 +6,7 @@ DAYS=365
 KEYSIZE=2048
 BASE_DOMAIN=example.local
 
-rm -f *.key *.pem *.crt *.csr *.srl *.p12 *.jks *.cnf
+rm -f ca.* services.* *.srl *.jks
 
 echo "### 1. Generate Root CA"
 openssl genrsa -out ca.key $KEYSIZE
@@ -41,6 +41,9 @@ DNS.9=client2.${BASE_DOMAIN}
 DNS.10=client3.${BASE_DOMAIN}
 DNS.11=sso-gateway-mvc
 DNS.12=oauth2-server
+DNS.13=sso-flux.${BASE_DOMAIN}
+DNS.14=sso-gateway
+DNS.15=gateway-flux.${BASE_DOMAIN}
 IP.1=127.0.0.1
 EOF
 
@@ -73,8 +76,12 @@ keytool -import -trustcacerts -noprompt \
   -keystore truststore.jks \
   -storepass $PASSWORD
 
+echo "### 8. SSO assertion signing key"
+./generate-assertion-key.sh
+
 echo "### ✅ Certificates generated"
 echo "  - services.crt / services.key (httpd + gateway + auth)"
 echo "  - services.p12 (Spring Boot SSL)"
 echo "  - truststore.jks (Spring trust)"
 echo "  - ca.pem (browser + Apache trust)"
+echo "  - sso-assertion.key / sso-assertion.pub (GATEWAY_SSO signing / verification)"

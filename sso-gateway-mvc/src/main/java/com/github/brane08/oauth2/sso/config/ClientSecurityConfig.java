@@ -5,7 +5,11 @@ import tools.jackson.databind.json.JsonMapper;
 import com.github.brane08.oauth2.sso.web.PingPreAuthenticationFilter;
 import com.github.brane08.oauth2.sso.web.SsoCookieTransformationFilter;
 import com.github.brane08.oauth2.sso.assertion.SsoAssertionProperties;
-import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
+import com.github.brane08.oauth2.sso.logout.AuthorizedClientRevokingLogoutHandler;
+import com.github.brane08.oauth2.sso.logout.GatewayLogoutProperties;
+import com.github.brane08.oauth2.sso.logout.OidcEndSessionLogoutSuccessHandler;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionIssuer;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -42,7 +46,7 @@ import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
-@EnableConfigurationProperties(SsoAssertionProperties.class)
+@EnableConfigurationProperties({SsoAssertionProperties.class, GatewayLogoutProperties.class})
 public class ClientSecurityConfig {
     private final RequestMatcher staticResourcesMatcher;
 
@@ -57,7 +61,10 @@ public class ClientSecurityConfig {
                                            SecurityContextRepository contextRepository,
                                            JwtDecoder jwtDecoder,
                                            SsoCookieTransformationFilter ssoFilter,
-                                           ObjectProvider<PingPreAuthenticationFilter> pingPreAuthFilterProvider) throws Exception {
+                                           ObjectProvider<PingPreAuthenticationFilter> pingPreAuthFilterProvider,
+                                           OAuth2AuthorizedClientService authorizedClientService,
+                                           RestClient restClient,
+                                           GatewayLogoutProperties logoutProperties) throws Exception {
         var csrfRepo = CookieCsrfTokenRepository.withHttpOnlyFalse();
         csrfRepo.setCookiePath("/");
         // @formatter:off
@@ -75,6 +82,10 @@ public class ClientSecurityConfig {
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                     .anyRequest().authenticated())
             .oauth2Login(o2l -> o2l.successHandler(successHandler))
+            // POST /logout (CSRF-protected): revoke + forget the tokens, then end the auth-server session
+            .logout(logout -> logout
+                    .addLogoutHandler(new AuthorizedClientRevokingLogoutHandler(authorizedClientService, restClient, logoutProperties))
+                    .logoutSuccessHandler(new OidcEndSessionLogoutSuccessHandler(logoutProperties)))
             .oauth2Client(Customizer.withDefaults())
             .oauth2ResourceServer(o2r -> o2r.jwt(jwt -> jwt.decoder(jwtDecoder)));
         // @formatter:on
@@ -114,15 +125,15 @@ public class ClientSecurityConfig {
                 .build();
     }
 
-    /** Signs the GATEWAY_SSO assertion the auth server trusts; fails startup without a shared secret. */
+    /** Signs the GATEWAY_SSO assertion the auth server trusts; fails startup without the private key. */
     @Bean
-    SsoAssertions ssoAssertions(SsoAssertionProperties properties) {
-        return new SsoAssertions(properties);
+    SsoAssertionIssuer ssoAssertionIssuer(SsoAssertionProperties properties) {
+        return new SsoAssertionIssuer(properties);
     }
 
     @Bean
-    public SsoCookieTransformationFilter ssoCookieFilter(SsoAssertions ssoAssertions) {
-        return new SsoCookieTransformationFilter(ssoAssertions);
+    public SsoCookieTransformationFilter ssoCookieFilter(SsoAssertionIssuer ssoAssertionIssuer) {
+        return new SsoCookieTransformationFilter(ssoAssertionIssuer);
     }
 
     @Bean

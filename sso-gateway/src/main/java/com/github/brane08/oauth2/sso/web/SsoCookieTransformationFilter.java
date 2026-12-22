@@ -1,5 +1,6 @@
 package com.github.brane08.oauth2.sso.web;
 
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionIssuer;
 import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
 import org.springframework.http.HttpCookie;
 import org.springframework.http.ResponseCookie;
@@ -16,8 +17,8 @@ import reactor.core.publisher.Mono;
 /**
  * Turns the identity the fronting SSO injects ({@code X-SSO-Token} header, or the {@code SSO_TOKEN}
  * cookie) into the {@value SsoAssertions#COOKIE_NAME} cookie the auth server trusts: a signed,
- * short-lived assertion, reissued when it is missing, invalid, for another user, or past half its
- * lifetime.
+ * short-lived, single-use assertion, issued afresh on every exchange that is not yet authenticated
+ * here, so the one the browser carries to the auth server's login is always unused.
  */
 public class SsoCookieTransformationFilter implements WebFilter {
 
@@ -26,10 +27,10 @@ public class SsoCookieTransformationFilter implements WebFilter {
     private static final String ORIGINAL_SSO_COOKIE = "SSO_TOKEN";
     private static final String SSO_TOKEN_HEADER = "X-SSO-Token";
 
-    private final SsoAssertions ssoAssertions;
+    private final SsoAssertionIssuer ssoAssertionIssuer;
 
-    public SsoCookieTransformationFilter(SsoAssertions ssoAssertions) {
-        this.ssoAssertions = ssoAssertions;
+    public SsoCookieTransformationFilter(SsoAssertionIssuer ssoAssertionIssuer) {
+        this.ssoAssertionIssuer = ssoAssertionIssuer;
     }
 
     @Override
@@ -46,24 +47,20 @@ public class SsoCookieTransformationFilter implements WebFilter {
                     if (auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken)) {
                         return chain.filter(exchange);
                     }
-                    issueAssertionIfNeeded(exchange);
+                    issueAssertion(exchange);
                     return chain.filter(exchange);  // No request mutation needed
                 });
     }
 
-    private void issueAssertionIfNeeded(ServerWebExchange exchange) {
+    private void issueAssertion(ServerWebExchange exchange) {
         String headerToken = exchange.getRequest().getHeaders().getFirst(SSO_TOKEN_HEADER);
         HttpCookie originalCookie = exchange.getRequest().getCookies().getFirst(ORIGINAL_SSO_COOKIE);
         String ssoUser = headerToken != null ? headerToken : (originalCookie != null ? originalCookie.getValue() : null);
         if (ssoUser == null || ssoUser.isBlank()) {
             return;
         }
-        HttpCookie existing = exchange.getRequest().getCookies().getFirst(SsoAssertions.COOKIE_NAME);
-        if (existing != null && ssoAssertions.isFreshFor(existing.getValue(), ssoUser)) {
-            return;
-        }
-        exchange.getResponse().addCookie(ResponseCookie.from(SsoAssertions.COOKIE_NAME, ssoAssertions.issue(ssoUser))
-                .path("/").httpOnly(true).secure(true).sameSite("Lax").maxAge(ssoAssertions.ttl()).build());
+        exchange.getResponse().addCookie(ResponseCookie.from(SsoAssertions.COOKIE_NAME, ssoAssertionIssuer.issue(ssoUser))
+                .domain("example.local").path("/").httpOnly(true).secure(true).sameSite("Lax").maxAge(ssoAssertionIssuer.ttl()).build());
     }
 
     private boolean shouldSkip(ServerWebExchange exchange) {

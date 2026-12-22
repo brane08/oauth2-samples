@@ -1,4 +1,5 @@
 # Spring Cloud Gateway (server-webmvc) discovers custom filter suppliers via SpringFactoriesLoader,
 # i.e. this file - not META-INF/spring/*.imports/*.instances.
 org.springframework.cloud.gateway.server.mvc.filter.FilterSupplier=\
-  com.github.brane08.oauth2.sso.filter.PingHeaderRelayFilterFunctions$FilterSupplier
+  com.github.brane08.oauth2.sso.filter.PingHeaderRelayFilterFunctions$FilterSupplier,\
+  com.github.brane08.oauth2.sso.filter.GatewayCookieFilterFunctions$FilterSupplier
