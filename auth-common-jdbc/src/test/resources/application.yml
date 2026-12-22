@@ -1,0 +1,14 @@
+# test-only: in-memory H2 (PostgreSQL mode) loaded with the real schema/create.sql
+spring:
+  datasource:
+    url: "jdbc:h2:mem:authcommon;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1;INIT=CREATE SCHEMA IF NOT EXISTS oauth2\\;SET SCHEMA oauth2"
+    username: "sa"
+    password: ""
+  data:
+    jdbc:
+      dialect: postgresql
+  sql:
+    init:
+      mode: always
+      schema-locations: "file:${user.dir}/../schema/create.sql"
+      data-locations: "classpath:test-data.sql"

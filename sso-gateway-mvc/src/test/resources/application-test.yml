@@ -1,0 +1,21 @@
+# In-memory H2 in PostgreSQL compatibility mode, so tests need no external database.
+spring:
+  datasource:
+    url: "jdbc:h2:mem:prore;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1;INIT=CREATE SCHEMA IF NOT EXISTS oauth2\\;SET SCHEMA oauth2"
+    driver-class-name: "org.h2.Driver"
+    username: "sa"
+    password: ""
+  data:
+    jdbc:
+      # generate the same SQL as production (PostgreSQL), not H2-flavoured SQL
+      dialect: postgresql
+
+server:
+  ssl:
+    # empty truststore so the gateway's TLS-configured HTTP client can be built in tests
+    trust-store: "${user.dir}/src/test/resources/test-truststore.p12"
+    trust-store-type: PKCS12
+
+sso:
+  assertion:
+    secret: "test-assertion-secret-0123456789abcdef"

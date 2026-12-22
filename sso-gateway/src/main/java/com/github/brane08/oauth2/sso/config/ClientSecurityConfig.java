@@ -2,7 +2,10 @@ package com.github.brane08.oauth2.sso.config;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionProperties;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
 import com.github.brane08.oauth2.sso.web.SsoCookieTransformationFilter;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -23,7 +26,6 @@ import org.springframework.security.web.server.savedrequest.ServerRequestCache;
 import org.springframework.security.web.server.savedrequest.WebSessionServerRequestCache;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers;
-import org.springframework.web.server.adapter.ForwardedHeaderTransformer;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
@@ -31,6 +33,7 @@ import java.util.List;
 
 @Configuration
 @EnableWebFluxSecurity
+@EnableConfigurationProperties(SsoAssertionProperties.class)
 public class ClientSecurityConfig {
 
     private final ServerWebExchangeMatcher staticResourcesMatcher;
@@ -39,9 +42,15 @@ public class ClientSecurityConfig {
         this.staticResourcesMatcher = staticResourcesMatcher;
     }
 
+    /** Signs the GATEWAY_SSO assertion the auth server trusts; fails startup without a shared secret. */
+    @Bean
+    SsoAssertions ssoAssertions(SsoAssertionProperties properties) {
+        return new SsoAssertions(properties);
+    }
+
     @Bean
     public SecurityWebFilterChain filterChain(ServerHttpSecurity http, ServerRequestCache requestCache,
-                                              ReactiveJwtDecoder jwtDecoder) {
+                                              ReactiveJwtDecoder jwtDecoder, SsoAssertions ssoAssertions) {
         var contextRepo = new WebSessionServerSecurityContextRepository();
         var csrfRepo = CookieServerCsrfTokenRepository.withHttpOnlyFalse();
         csrfRepo.setCookiePath("/");
@@ -53,7 +62,7 @@ public class ClientSecurityConfig {
 			.csrf(csrf -> csrf.csrfTokenRepository(csrfRepo))
 			.securityContextRepository(contextRepo)
 			.requestCache(rc -> rc.requestCache(requestCache))
-			.addFilterBefore(new SsoCookieTransformationFilter(), SecurityWebFiltersOrder.AUTHENTICATION)
+			.addFilterBefore(new SsoCookieTransformationFilter(ssoAssertions), SecurityWebFiltersOrder.AUTHENTICATION)
 			.authorizeExchange(ae -> ae
 				.pathMatchers("/actuator/**", "/logout", "/oauth2/**","/about", "/home", "default.html").permitAll()
 				.matchers(staticResourcesMatcher).permitAll()
@@ -79,11 +88,6 @@ public class ClientSecurityConfig {
                 .addModules(SecurityJacksonModules.getModules(classLoader))
                 .addModule(new OAuth2ClientJacksonModule())
                 .build();
-    }
-
-    @Bean
-    ForwardedHeaderTransformer forwardedHeaderTransformer() {
-        return new ForwardedHeaderTransformer();
     }
 
     @Bean

@@ -1,8 +1,14 @@
-<table th:fragment="table(countries)" class="table table-striped">
+<table th:fragment="table(countries, filter, sortDir)" class="table table-striped">
   <thead>
   <tr>
     <th>ID</th>
-    <th>Country <a th:href="@{/countries/search(size=10,sort=country,asc)}" hx-get>...</a></th>
+    <th>Country
+      <a th:with="nextDir=${sortDir == 'asc' ? 'desc' : 'asc'}"
+         th:href="@{/countries/search(page=1, size=${filter.size}, keyword=${filter.keyword}, sort='country,' + ${nextDir})}"
+         th:hx-get="@{/countries/search(page=1, size=${filter.size}, keyword=${filter.keyword}, sort='country,' + ${nextDir})}"
+         hx-target="#countries-container" hx-swap="innerHTML"
+         th:text="${sortDir == 'asc' ? '▲' : '▼'}">▲</a>
+    </th>
     <th>Last Update</th>
   </tr>
   </thead>
@@ -14,33 +20,26 @@
   </tr>
   </tbody>
 </table>
-<nav th:fragment="pagination(countries, filter)" aria-label="Countries pagination">
-  <ul class="pagination">
-    <!-- Prev -->
-    <li class="page-item" th:classappend="${countries.first ? 'disabled' : ''}">
-      <a class="page-link"
-         th:href="@{/countries/search(page=${filter.page - 1}, size=${filter.size})}"
-         hx-get="@{/countries/search(page=${filter.page - 1}, size=${filter.size})}"
-         th:if="${not #lists.isEmpty(countries.content)}">Prev</a>
+<nav th:fragment="pagination(countries, filter, sortDir)" aria-label="Countries pagination">
+  <ul class="pagination" th:if="${countries.totalPages > 0}"
+      th:with="sortParam='country,' + ${sortDir}">
+    <li class="page-item" th:classappend="${countries.first} ? 'disabled'">
+      <a class="page-link" hx-target="#countries-container" hx-swap="innerHTML"
+         th:href="@{/countries/search(page=${filter.page - 1}, size=${filter.size}, keyword=${filter.keyword}, sort=${sortParam})}"
+         th:hx-get="@{/countries/search(page=${filter.page - 1}, size=${filter.size}, keyword=${filter.keyword}, sort=${sortParam})}">Prev</a>
     </li>
-
-    <!-- Pages -->
     <li th:each="pageNum : ${#numbers.sequence(1, countries.totalPages)}"
-        class="page-item"
-        th:classappend="${pageNum == filter.page} ? 'active'">
-      <a class="page-link"
-         th:text="${pageNum}"
-         hx-get="@{/countries/search(page=${pageNum}, size=${filter.size})}"
-         th:href="@{/countries/search(page=${pageNum}, size=${filter.size})}"></a>
+        class="page-item" th:classappend="${pageNum == filter.page} ? 'active'">
+      <a class="page-link" th:text="${pageNum}" hx-target="#countries-container" hx-swap="innerHTML"
+         th:href="@{/countries/search(page=${pageNum}, size=${filter.size}, keyword=${filter.keyword}, sort=${sortParam})}"
+         th:hx-get="@{/countries/search(page=${pageNum}, size=${filter.size}, keyword=${filter.keyword}, sort=${sortParam})}"></a>
     </li>
-
-    <!-- Next -->
-    <li class="page-item" th:classappend="${countries.last ? 'disabled' : ''}">
-      <a class="page-link"
-         hx-get="@{/countries/search(page=${filter.page + 1}, size=${filter.size})}"
-         th:href="@{/countries/search(page=${filter.page + 1}, size=${filter.size})}">Next</a>
+    <li class="page-item" th:classappend="${countries.last} ? 'disabled'">
+      <a class="page-link" hx-target="#countries-container" hx-swap="innerHTML"
+         th:href="@{/countries/search(page=${filter.page + 1}, size=${filter.size}, keyword=${filter.keyword}, sort=${sortParam})}"
+         th:hx-get="@{/countries/search(page=${filter.page + 1}, size=${filter.size}, keyword=${filter.keyword}, sort=${sortParam})}">Next</a>
     </li>
   </ul>
-  <small>Page <span th:text="${filter.page} + '/' + ${countries.totalPages}"></span>
+  <small>Page <span th:text="${countries.totalPages == 0 ? 0 : filter.page} + '/' + ${countries.totalPages}"></span>
     (<span th:text="${countries.totalElements}"></span> total)</small>
 </nav>

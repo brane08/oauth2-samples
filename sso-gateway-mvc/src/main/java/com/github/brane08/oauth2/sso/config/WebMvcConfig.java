@@ -22,7 +22,7 @@ import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -129,7 +129,9 @@ public class WebMvcConfig {
     }
 
     @Bean
-    RestTemplate restTemplate(PoolingHttpClientConnectionManagerBuilder connectionManagerBuilder)  {
-        return new RestTemplate(new HttpComponentsClientHttpRequestFactory(httpClientBuilder(connectionManagerBuilder).build()));
+    RestClient restClient(PoolingHttpClientConnectionManagerBuilder connectionManagerBuilder) {
+        return RestClient.builder()
+                .requestFactory(new HttpComponentsClientHttpRequestFactory(httpClientBuilder(connectionManagerBuilder).build()))
+                .build();
     }
 }

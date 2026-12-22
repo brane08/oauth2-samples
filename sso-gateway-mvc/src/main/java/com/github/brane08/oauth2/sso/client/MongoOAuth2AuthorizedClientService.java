@@ -58,10 +58,11 @@ public class MongoOAuth2AuthorizedClientService implements OAuth2AuthorizedClien
             return null;
         }
         ClientRegistration registration = clientRepo.findByRegistrationId(doc.getRegistrationId());
-        OAuth2AccessToken.TokenType tokenType = null;
-        if (OAuth2AccessToken.TokenType.BEARER.getValue().equalsIgnoreCase(doc.getTokenType())) {
-            tokenType = OAuth2AccessToken.TokenType.BEARER;
-        }
+        // DPoP-bound tokens must round-trip too; a null type would make OAuth2AccessToken throw
+        OAuth2AccessToken.TokenType tokenType =
+                OAuth2AccessToken.TokenType.DPOP.getValue().equalsIgnoreCase(doc.getTokenType())
+                        ? OAuth2AccessToken.TokenType.DPOP
+                        : OAuth2AccessToken.TokenType.BEARER;
         OAuth2AccessToken accessToken = new OAuth2AccessToken(tokenType, doc.getAccessToken(), doc.getAccessTokenIssuedAt(),
                 doc.getAccessTokenExpiresAt(), doc.getAccessTokenScopes());
         OAuth2RefreshToken refreshToken = doc.getRefreshToken() != null ?

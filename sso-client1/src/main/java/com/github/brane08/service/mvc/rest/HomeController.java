@@ -36,7 +36,7 @@ public class HomeController {
 
     @PostMapping("/countries")
     public Page<Country> postSample() {
-        Pageable pageable = PageRequest.of(0, 10, Sort.by("name").descending());
+        Pageable pageable = PageRequest.of(0, 10, Sort.by("country").descending());
         return service.findAllCountries(pageable);
     }
 }

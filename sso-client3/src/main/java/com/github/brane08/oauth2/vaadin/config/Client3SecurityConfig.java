@@ -57,9 +57,19 @@ public class Client3SecurityConfig {
         converter.setJwtGrantedAuthoritiesConverter(jwt -> {
             List<GrantedAuthority> authorities = new ArrayList<>();
 
-            // Extract from your nested "user.authorities" structure
-            Map<String, Object> userClaim = jwt.getClaimAsMap("user");
-            if (userClaim != null) {
+            // Roles issued by our auth server: "roles": ["USER", "ADMIN"]
+            if (jwt.getClaims().get("roles") instanceof List<?> roles) {
+                for (Object role : roles) {
+                    if (role instanceof String r && !r.isBlank()) {
+                        authorities.add(new SimpleGrantedAuthority("ROLE_" + r.toUpperCase()));
+                    }
+                }
+            }
+
+            // Legacy: extract from a nested "user.authorities" structure, if present. The auth server
+            // currently issues "user" as a plain username string, which getClaimAsMap() would
+            // reject with an exception (failing authentication), so check the type first.
+            if (jwt.getClaims().get("user") instanceof Map<?, ?> userClaim) {
                 @SuppressWarnings("unchecked")
                 List<Map<String, Object>> userAuthorities = (List<Map<String, Object>>) userClaim.get("authorities");
                 if (userAuthorities != null) {
@@ -78,7 +88,7 @@ public class Client3SecurityConfig {
                 scopes.forEach(scope -> authorities.add(new SimpleGrantedAuthority("SCOPE_" + scope)));
             }
 
-            return authorities;
+            return authorities.stream().distinct().toList();
         });
         return converter;
     }

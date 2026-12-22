@@ -1,0 +1,14 @@
+# test-only: in-memory H2 (PostgreSQL mode) with a small "country" table
+spring:
+  datasource:
+    url: "jdbc:h2:mem:sakila;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1"
+    username: "sa"
+    password: ""
+  data:
+    jdbc:
+      dialect: postgresql
+  sql:
+    init:
+      mode: always
+      schema-locations: "classpath:test-schema.sql"
+      data-locations: "classpath:test-data.sql"

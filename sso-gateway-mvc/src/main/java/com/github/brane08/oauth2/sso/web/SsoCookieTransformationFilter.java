@@ -1,5 +1,6 @@
 package com.github.brane08.oauth2.sso.web;
 
+import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -7,19 +8,28 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.WebUtils;
 
 import java.io.IOException;
 
+/**
+ * Turns the identity the fronting SSO injects ({@code X-SSO-Token} header, or the {@code SSO_TOKEN}
+ * cookie) into the {@value SsoAssertions#COOKIE_NAME} cookie the auth server trusts: a signed,
+ * short-lived assertion, reissued when it is missing, invalid, for another user, or past half its
+ * lifetime.
+ */
 public class SsoCookieTransformationFilter extends OncePerRequestFilter {
 
     private static final String ORIGINAL_SSO_COOKIE = "SSO_TOKEN";
-    private static final String GATEWAY_SSO_COOKIE = "GATEWAY_SSO";
     private static final String SSO_TOKEN_HEADER = "X-SSO-Token";
+
+    private final SsoAssertions ssoAssertions;
+
+    public SsoCookieTransformationFilter(SsoAssertions ssoAssertions) {
+        this.ssoAssertions = ssoAssertions;
+    }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
@@ -32,33 +42,29 @@ public class SsoCookieTransformationFilter extends OncePerRequestFilter {
         request.setAttribute("sso_cookie_processed", true);
 
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken)) {
-            filterChain.doFilter(request, response);
-            return;
-        }
-
-        processSsoCookie(request, response, filterChain);
-    }
-
-    private void processSsoCookie(HttpServletRequest request, HttpServletResponse response,
-                                  FilterChain filterChain) throws IOException, ServletException {
-
-        if (hasGatewayCookie(request)) {
-            filterChain.doFilter(request, response);
-            return;
-        }
-
-        String ssoToken = getHeaderOrCookie(request);
-        if (ssoToken != null) {
-            Cookie gatewayCookie = new Cookie(GATEWAY_SSO_COOKIE, ssoToken);
-            gatewayCookie.setPath("/");
-            gatewayCookie.setHttpOnly(true);
-            gatewayCookie.setSecure(true);
-            gatewayCookie.setDomain("example.local");
-            gatewayCookie.setAttribute("SameSite", "None");
-            response.addCookie(gatewayCookie);
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            issueAssertionIfNeeded(request, response);
         }
         filterChain.doFilter(request, response);
+    }
+
+    private void issueAssertionIfNeeded(HttpServletRequest request, HttpServletResponse response) {
+        String ssoUser = getHeaderOrCookie(request);
+        if (ssoUser == null || ssoUser.isBlank()) {
+            return;
+        }
+        Cookie existing = WebUtils.getCookie(request, SsoAssertions.COOKIE_NAME);
+        if (existing != null && ssoAssertions.isFreshFor(existing.getValue(), ssoUser)) {
+            return;
+        }
+        Cookie gatewayCookie = new Cookie(SsoAssertions.COOKIE_NAME, ssoAssertions.issue(ssoUser));
+        gatewayCookie.setPath("/");
+        gatewayCookie.setHttpOnly(true);
+        gatewayCookie.setSecure(true);
+        gatewayCookie.setDomain("example.local");
+        gatewayCookie.setMaxAge((int) ssoAssertions.ttl().toSeconds());
+        gatewayCookie.setAttribute("SameSite", "None");
+        response.addCookie(gatewayCookie);
     }
 
     private String getHeaderOrCookie(HttpServletRequest request) {
@@ -70,11 +76,6 @@ public class SsoCookieTransformationFilter extends OncePerRequestFilter {
             }
         }
         return headerToken;
-    }
-
-    private boolean hasGatewayCookie(HttpServletRequest request) {
-        Cookie ssoCookie = WebUtils.getCookie(request, GATEWAY_SSO_COOKIE);
-        return (ssoCookie != null && ssoCookie.getValue() != null);
     }
 
     private boolean shouldSkip(HttpServletRequest request) {

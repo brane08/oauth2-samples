@@ -1,6 +1,7 @@
 package com.github.brane08.oauth2.server.filters;
 
 import com.github.brane08.oauth2.server.web.utils.RequestUtils;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -34,6 +35,7 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
             LoggerFactory.getLogger(SsoCookieAuthenticationFilter.class);
 
     private final AuthenticationManager authenticationManager;
+    private final SsoAssertions ssoAssertions;
     private final SecurityContextRepository securityContextRepository;
     private final SessionAuthenticationStrategy sessionAuthenticationStrategy;
     private final AuthenticationSuccessHandler successHandler;
@@ -48,6 +50,7 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/oauth2/authorize/**"));
 
     public SsoCookieAuthenticationFilter(AuthenticationManager authenticationManager,
+                                         SsoAssertions ssoAssertions,
                                          SecurityContextRepository securityContextRepository,
                                          SessionAuthenticationStrategy sessionAuthenticationStrategy,
                                          AuthenticationSuccessHandler successHandler,
@@ -58,6 +61,7 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
                                          String gatewayBaseUrl,
                                          boolean useRedirectInFilter) {
         this.authenticationManager = authenticationManager;
+        this.ssoAssertions = ssoAssertions;
         this.securityContextRepository = securityContextRepository;
         this.sessionAuthenticationStrategy = sessionAuthenticationStrategy;
         this.successHandler = successHandler;
@@ -90,10 +94,11 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        Cookie ssoCookie = getGatewayCookie(request);
-        if (ssoCookie == null || ssoCookie.getValue() == null) {
+        // a forged, expired or plain-username cookie counts as no cookie: the gateway reissues one
+        String ssoUser = verifiedGatewayUser(request);
+        if (ssoUser == null) {
             if (useRedirectInFilter) {
-                LOG.debug("No cookie found in uri: {}, should redirect to gateway base", request.getRequestURI());
+                LOG.debug("No valid SSO assertion in uri: {}, should redirect to gateway base", request.getRequestURI());
                 if (isHtmlRequest(request)) {
                     int retryCount = RequestUtils.parseSsoRetryCount(request);
                     if (retryCount >= RequestUtils.MAX_SSO_REDIRECT_ATTEMPTS) {
@@ -115,14 +120,14 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
                     return;
                 }
             } else {
-                LOG.debug("No cookie found in uri: {}, continue chain", request.getRequestURI());
+                LOG.debug("No valid SSO assertion in uri: {}, continue chain", request.getRequestURI());
                 filterChain.doFilter(request, response);
                 return;
             }
         } else {
             try {
-                LOG.debug("SSO cookie found, attempting pre-authentication");
-                UsernamePasswordAuthenticationToken authRequest = new UsernamePasswordAuthenticationToken(ssoCookie.getValue(), ssoCookie.getValue());
+                LOG.debug("Valid SSO assertion found, attempting pre-authentication");
+                UsernamePasswordAuthenticationToken authRequest = new UsernamePasswordAuthenticationToken(ssoUser, ssoUser);
                 Authentication authentication = authenticationManager.authenticate(authRequest);
                 request.getSession(true);
                 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -150,16 +155,23 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
-    private Cookie getGatewayCookie(HttpServletRequest request) {
-        // Only the gateway-transformed cookie is accepted here - falling back to the raw
-        // SSO_TOKEN cookie would let a caller skip whatever the transformation filter enforces.
-        return WebUtils.getCookie(request, "GATEWAY_SSO");
+    /** The user the gateway's signed assertion names, or null if there is none or it does not verify. */
+    private String verifiedGatewayUser(HttpServletRequest request) {
+        // Only the gateway's signed assertion is accepted here - never the raw SSO_TOKEN cookie
+        // or a bare username, which anyone reaching this server could set.
+        Cookie cookie = WebUtils.getCookie(request, SsoAssertions.COOKIE_NAME);
+        if (cookie == null || cookie.getValue() == null) {
+            return null;
+        }
+        String user = ssoAssertions.verify(cookie.getValue());
+        if (user == null) {
+            LOG.debug("Rejected {} cookie that is not a valid assertion, uri: {}", SsoAssertions.COOKIE_NAME, request.getRequestURI());
+        }
+        return user;
     }
 
     private boolean isHtmlRequest(HttpServletRequest request) {
         String accept = request.getHeader("Accept");
-        if (accept != null && accept.contains("text/html")) return true;
-        String path = request.getRequestURI();
-        return !path.contains(".") || path.endsWith(".html");
+        return accept != null && accept.contains("text/html");
     }
 }

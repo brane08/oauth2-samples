@@ -1,5 +1,6 @@
 package com.github.brane08.oauth2.sso.web;
 
+import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
 import org.springframework.http.HttpCookie;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -12,16 +13,24 @@ import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
-import java.time.Duration;
-
+/**
+ * Turns the identity the fronting SSO injects ({@code X-SSO-Token} header, or the {@code SSO_TOKEN}
+ * cookie) into the {@value SsoAssertions#COOKIE_NAME} cookie the auth server trusts: a signed,
+ * short-lived assertion, reissued when it is missing, invalid, for another user, or past half its
+ * lifetime.
+ */
 public class SsoCookieTransformationFilter implements WebFilter {
 
     private static final Authentication ANONYMOUS_FALLBACK =
             new AnonymousAuthenticationToken("sso-filter", "anonymous", AuthorityUtils.createAuthorityList("ROLE_ANONYMOUS"));
     private static final String ORIGINAL_SSO_COOKIE = "SSO_TOKEN";
-    private static final String GATEWAY_SSO_COOKIE = "GATEWAY_SSO";
-    private static final String SSO_USERNAME_HEADER = "X-SSO-Username";
     private static final String SSO_TOKEN_HEADER = "X-SSO-Token";
+
+    private final SsoAssertions ssoAssertions;
+
+    public SsoCookieTransformationFilter(SsoAssertions ssoAssertions) {
+        this.ssoAssertions = ssoAssertions;
+    }
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -34,33 +43,27 @@ public class SsoCookieTransformationFilter implements WebFilter {
                 .mapNotNull(SecurityContext::getAuthentication)
                 .defaultIfEmpty(ANONYMOUS_FALLBACK)
                 .flatMap(auth -> {
-                    if (auth != null && auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken)) {
+                    if (auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken)) {
                         return chain.filter(exchange);
                     }
-                    return processSsoCookie(exchange, chain);
+                    issueAssertionIfNeeded(exchange);
+                    return chain.filter(exchange);  // No request mutation needed
                 });
     }
 
-    private Mono<Void> processSsoCookie(ServerWebExchange exchange, WebFilterChain chain) {
-        if (hasGatewayCookie(exchange)) {
-            return chain.filter(exchange);
-        }
-
+    private void issueAssertionIfNeeded(ServerWebExchange exchange) {
         String headerToken = exchange.getRequest().getHeaders().getFirst(SSO_TOKEN_HEADER);
         HttpCookie originalCookie = exchange.getRequest().getCookies().getFirst(ORIGINAL_SSO_COOKIE);
-        String ssoToken = headerToken != null ? headerToken : (originalCookie != null ? originalCookie.getValue() : null);
-
-        if (ssoToken != null) {
-            ResponseCookie gatewayCookie = ResponseCookie.from(GATEWAY_SSO_COOKIE, ssoToken)
-                    .path("/").httpOnly(true).secure(true).sameSite("Lax").maxAge(Duration.ofHours(8)).build();
-            exchange.getResponse().addCookie(gatewayCookie);
+        String ssoUser = headerToken != null ? headerToken : (originalCookie != null ? originalCookie.getValue() : null);
+        if (ssoUser == null || ssoUser.isBlank()) {
+            return;
         }
-
-        return chain.filter(exchange);  // No request mutation needed
-    }
-
-    private boolean hasGatewayCookie(ServerWebExchange exchange) {
-        return exchange.getRequest().getCookies().containsKey(GATEWAY_SSO_COOKIE);
+        HttpCookie existing = exchange.getRequest().getCookies().getFirst(SsoAssertions.COOKIE_NAME);
+        if (existing != null && ssoAssertions.isFreshFor(existing.getValue(), ssoUser)) {
+            return;
+        }
+        exchange.getResponse().addCookie(ResponseCookie.from(SsoAssertions.COOKIE_NAME, ssoAssertions.issue(ssoUser))
+                .path("/").httpOnly(true).secure(true).sameSite("Lax").maxAge(ssoAssertions.ttl()).build());
     }
 
     private boolean shouldSkip(ServerWebExchange exchange) {

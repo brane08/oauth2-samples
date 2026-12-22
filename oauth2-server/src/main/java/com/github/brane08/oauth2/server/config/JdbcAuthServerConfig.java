@@ -7,6 +7,8 @@ import com.github.brane08.oauth2.server.repository.AppUserRepository;
 import com.github.brane08.oauth2.server.service.LocalUserDetailsService;
 import com.github.brane08.oauth2.server.web.SsoAuthenticationProvider;
 import com.github.brane08.oauth2.server.web.utils.RequestUtils;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionProperties;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
@@ -16,6 +18,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
@@ -27,6 +30,7 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -66,9 +70,12 @@ import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.text.ParseException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Configuration
+@EnableConfigurationProperties(SsoAssertionProperties.class)
 public class JdbcAuthServerConfig {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcAuthServerConfig.class);
@@ -147,7 +154,8 @@ public class JdbcAuthServerConfig {
                                                           SecurityContextRepository contextRepository,
                                                           RequestCache requestCache,
                                                           SsoCookieAuthenticationFilter cookieFilter,
-                                                          SsoAuthenticationProvider ssoAuthProvider) throws Exception {
+                                                          SsoAuthenticationProvider ssoAuthProvider,
+                                                          AuthenticationEntryPoint customAuthenticationEntryPoint) throws Exception {
         // @formatter:off
 		http
 				.csrf(AbstractHttpConfigurer::disable)
@@ -163,6 +171,8 @@ public class JdbcAuthServerConfig {
 				.authenticationProvider(ssoAuthProvider)
 				.securityContext(sc -> sc.securityContextRepository(contextRepository))
 				.requestCache(c -> c.requestCache(requestCache))
+				.exceptionHandling(exceptions -> exceptions
+						.authenticationEntryPoint(customAuthenticationEntryPoint))
 				.cors(Customizer.withDefaults());
 		http.addFilterAfter(cookieFilter, AnonymousAuthenticationFilter.class);
 		// @formatter:on
@@ -231,6 +241,20 @@ public class JdbcAuthServerConfig {
             // Only the username goes in the claim - principal.getPrincipal() is a Spring
             // Security User object whose toString()/serialization includes the password hash.
             context.getClaims().claim("user", principal.getName());
+            // The user's roles (e.g. USER, ADMIN) for resource servers to authorize on. Factor
+            // authorities (FACTOR_*) and scopes are not roles; a "ROLE_" prefix is stripped.
+            // Must be a mutable ArrayList: the claims are persisted with the authorization, and
+            // Spring Security's Jackson allow-list cannot read JDK immutable lists (Stream.toList())
+            // back, which breaks /userinfo, introspection and refresh.
+            List<String> roles = principal.getAuthorities().stream()
+                    .map(GrantedAuthority::getAuthority)
+                    .filter(a -> a != null && !a.startsWith("FACTOR_") && !a.startsWith("SCOPE_"))
+                    .map(a -> a.startsWith("ROLE_") ? a.substring("ROLE_".length()) : a)
+                    .distinct()
+                    .collect(Collectors.toCollection(ArrayList::new));
+            if (!roles.isEmpty()) {
+                context.getClaims().claim("roles", roles);
+            }
         };
     }
 
@@ -280,15 +304,22 @@ public class JdbcAuthServerConfig {
         return new SsoAuthenticationProvider(userDetailsService);
     }
 
+    /** Verifies the signed GATEWAY_SSO assertion; fails startup without a shared secret. */
+    @Bean
+    SsoAssertions ssoAssertions(SsoAssertionProperties properties) {
+        return new SsoAssertions(properties);
+    }
+
     @Bean
     SsoCookieAuthenticationFilter cookieFilter(AuthenticationManager authenticationManager,
+                                               SsoAssertions ssoAssertions,
                                                SecurityContextRepository contextRepository,
                                                SessionAuthenticationStrategy sessionAuthenticationStrategy,
                                                AuthenticationSuccessHandler successHandler,
                                                RequestCache requestCache,
                                                @Value("${sas.gateway-url}") String gatewayBaseUrl,
                                                @Value("${sas.use-redirect-in-filter}") boolean useRedirectInFilter) {
-        return new SsoCookieAuthenticationFilter(authenticationManager, contextRepository, sessionAuthenticationStrategy,
+        return new SsoCookieAuthenticationFilter(authenticationManager, ssoAssertions, contextRepository, sessionAuthenticationStrategy,
                 successHandler, requestCache,
                 staticResourcesMatcher, publicPathMatcher, oauth2ProtectedMatcher, gatewayBaseUrl, useRedirectInFilter);
     }

@@ -10,24 +10,32 @@ spring:
                 - Path=/user**
               filters:
                 - PingHeaderRelay
+                # the user's token, obtained over the back channel (PingPreAuthSecurityConfig)
+                - TokenRelay=client-oidc
             - id: client1
               uri: https://sso-client1:8081
               predicates:
                 - Path=/mvc/**
               filters:
                 - PingHeaderRelay
+                # the user's token, obtained over the back channel (PingPreAuthSecurityConfig)
+                - TokenRelay=client-oidc
             - id: client2
               uri: https://sso-client2:8082
               predicates:
                 - Path=/flux/**
               filters:
                 - PingHeaderRelay
+                # the user's token, obtained over the back channel (PingPreAuthSecurityConfig)
+                - TokenRelay=client-oidc
             - id: client3
               uri: https://sso-client3:8083
               predicates:
                 - Path=/vaadin/**
               filters:
                 - PingHeaderRelay
+                # the user's token, obtained over the back channel (PingPreAuthSecurityConfig)
+                - TokenRelay=client-oidc
 
 logging:
   level:
