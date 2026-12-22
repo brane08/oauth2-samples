@@ -10,6 +10,7 @@ spring:
                 - Path=/user**
               filters:
                 - PingHeaderRelay
+                - StripGatewayCookies
                 # the user's token, obtained over the back channel (PingPreAuthSecurityConfig)
                 - TokenRelay=client-oidc
             - id: client1
@@ -18,6 +19,7 @@ spring:
                 - Path=/mvc/**
               filters:
                 - PingHeaderRelay
+                - StripGatewayCookies
                 # the user's token, obtained over the back channel (PingPreAuthSecurityConfig)
                 - TokenRelay=client-oidc
             - id: client2
@@ -26,6 +28,7 @@ spring:
                 - Path=/flux/**
               filters:
                 - PingHeaderRelay
+                - StripGatewayCookies
                 # the user's token, obtained over the back channel (PingPreAuthSecurityConfig)
                 - TokenRelay=client-oidc
             - id: client3
@@ -34,9 +37,10 @@ spring:
                 - Path=/vaadin/**
               filters:
                 - PingHeaderRelay
+                - StripGatewayCookies
                 # the user's token, obtained over the back channel (PingPreAuthSecurityConfig)
                 - TokenRelay=client-oidc
 
 logging:
   level:
-    com.github.brane08.oauth2.sso: debug
+    com.github.brane08.oauth2.sso: info

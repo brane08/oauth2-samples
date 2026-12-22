@@ -336,4 +336,23 @@ class JdbcPersistenceIntegrationTests {
         assertThat(clientRepository.findByClientId(DEFAULT_CLIENT_ID).getClientSecret())
                 .as("existing client (and its secret) is kept").isEqualTo(secretBefore);
     }
+
+    @Test
+    void storedDefaultClientMissingNewUrisIsUpdatedAndKeepsItsSecret() {
+        var repo = (com.github.brane08.oauth2.server.repository.jdbc.JdbcRegisteredClientRepository) clientRepository;
+        var current = clientRepository.findByClientId(DEFAULT_CLIENT_ID);
+        // as an older version stored it: one redirect URI, the old post-logout URI
+        clientRepository.save(org.springframework.security.oauth2.server.authorization.client.RegisteredClient.from(current)
+                .redirectUris(uris -> uris.retainAll(java.util.Set.of("https://sso.example.local:8040/login/oauth2/code/client-oidc")))
+                .postLogoutRedirectUris(uris -> uris.retainAll(java.util.Set.of("https://sso.example.local:8040/logout")))
+                .build());
+
+        repo.checkAndSaveDefaultClient();
+
+        var updated = clientRepository.findByClientId(DEFAULT_CLIENT_ID);
+        assertThat(updated.getRedirectUris()).contains("https://sso-flux.example.local:8041/login/oauth2/code/client-oidc");
+        assertThat(updated.getPostLogoutRedirectUris())
+                .contains("https://sso.example.local:8040/home", "https://sso-flux.example.local:8041/home");
+        assertThat(updated.getClientSecret()).isEqualTo(current.getClientSecret());
+    }
 }

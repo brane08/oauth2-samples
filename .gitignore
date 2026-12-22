@@ -25,5 +25,5 @@ logs/
 
 .venv/
 
-certs/
-!certs/generate-certs.sh
+certs/*
+!certs/*.sh

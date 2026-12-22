@@ -18,4 +18,4 @@ server:
 
 sso:
   assertion:
-    secret: "test-assertion-secret-0123456789abcdef"
+    private-key: "classpath:sso-assertion-test.key"

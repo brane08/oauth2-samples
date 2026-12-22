@@ -11,7 +11,7 @@ import org.springframework.web.server.adapter.ForwardedHeaderTransformer;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** The transformer is Boot's, configured by server.request.header.forwarded.* in application.yml. */
-@SpringBootTest(properties = "sso.assertion.secret=test-assertion-secret-0123456789abcdef")
+@SpringBootTest(properties = "sso.assertion.private-key=classpath:sso-assertion-test.key")
 @Import(TestInfra.class)
 class ForwardedHeadersTests {
 

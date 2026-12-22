@@ -16,7 +16,9 @@ public class Client2SecurityConfig {
     @Bean
     public SecurityWebFilterChain filterChain(ServerHttpSecurity http) {
         return http.csrf(ServerHttpSecurity.CsrfSpec::disable)
-                .authorizeExchange(ae -> ae.anyExchange().authenticated())
+                // health: the container healthcheck probes readiness without a token
+                .authorizeExchange(ae -> ae.pathMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .anyExchange().authenticated())
                 .oauth2ResourceServer(ors -> ors.jwt(Customizer.withDefaults()))
                 .build();
     }

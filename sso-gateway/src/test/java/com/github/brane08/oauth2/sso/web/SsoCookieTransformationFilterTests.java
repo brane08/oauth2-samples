@@ -1,7 +1,9 @@
 package com.github.brane08.oauth2.sso.web;
 
-import com.github.brane08.oauth2.sso.assertion.SsoAssertionProperties;
-import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
+import com.github.brane08.oauth2.sso.assertion.PemKeys;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionIssuer;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionVerifier;
+import org.springframework.core.io.ClassPathResource;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpCookie;
 import org.springframework.http.ResponseCookie;
@@ -27,15 +29,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SsoCookieTransformationFilterTests {
 
     private static final Instant NOW = Instant.parse("2026-01-01T10:00:00Z");
-    private static final SsoAssertionProperties PROPERTIES = new SsoAssertionProperties(
-            "unit-test-secret-0123456789abcdefgh", "sso-gateway", "oauth2-server", Duration.ofMinutes(5));
+    private static final SsoAssertionIssuer ISSUER = new SsoAssertionIssuer(
+            PemKeys.privateKey(new ClassPathResource("sso-assertion-test.key")),
+            "sso-gateway", "oauth2-server", Duration.ofSeconds(60), Clock.fixed(NOW, ZoneOffset.UTC));
 
-    private final SsoAssertions assertions = at(NOW);
-    private final SsoCookieTransformationFilter filter = new SsoCookieTransformationFilter(assertions);
-
-    private static SsoAssertions at(Instant instant) {
-        return new SsoAssertions(PROPERTIES, Clock.fixed(instant, ZoneOffset.UTC));
-    }
+    private final SsoCookieTransformationFilter filter = new SsoCookieTransformationFilter(ISSUER);
+    /** What the auth server would do with the cookie. */
+    private final SsoAssertionVerifier authServer = new SsoAssertionVerifier(
+            PemKeys.publicKey(new ClassPathResource("sso-assertion-test.pub")),
+            "sso-gateway", "oauth2-server", Clock.fixed(NOW, ZoneOffset.UTC));
 
     private MockServerWebExchange run(MockServerHttpRequest request, Authentication auth) {
         MockServerWebExchange exchange = MockServerWebExchange.from(request);
@@ -56,7 +58,7 @@ class SsoCookieTransformationFilterTests {
 
     private String issuedFor(MockServerHttpRequest request) {
         ResponseCookie cookie = gatewayCookie(run(request, null));
-        return cookie == null ? null : assertions.verify(cookie.getValue());
+        return cookie == null ? null : authServer.verifyOnce(cookie.getValue());
     }
 
     @Test
@@ -65,12 +67,14 @@ class SsoCookieTransformationFilterTests {
 
         ResponseCookie cookie = gatewayCookie(exchange);
         assertThat(cookie.getValue()).as("not the bare username").isNotEqualTo("user1");
-        assertThat(assertions.verify(cookie.getValue())).isEqualTo("user1");
+        assertThat(authServer.verifyOnce(cookie.getValue())).isEqualTo("user1");
         assertThat(cookie.isHttpOnly()).isTrue();
         assertThat(cookie.isSecure()).isTrue();
         assertThat(cookie.getSameSite()).isEqualTo("Lax");
+        // shared with auth.example.local, where it is verified
+        assertThat(cookie.getDomain()).isEqualTo("example.local");
         assertThat(cookie.getPath()).isEqualTo("/");
-        assertThat(cookie.getMaxAge()).isEqualTo(Duration.ofMinutes(5));
+        assertThat(cookie.getMaxAge()).isEqualTo(Duration.ofSeconds(60));
         assertThat((Boolean) exchange.getAttribute("sso_cookie_processed")).isTrue();
     }
 
@@ -87,19 +91,18 @@ class SsoCookieTransformationFilterTests {
     }
 
     @Test
-    void freshAssertionIsKeptAndMissingTokenAddsNothing() {
-        assertThat(gatewayCookie(run(MockServerHttpRequest.get("/mvc/page")
-                .cookie(new HttpCookie("GATEWAY_SSO", assertions.issue("y"))).header("X-SSO-Token", "y").build(), null))).isNull();
+    void missingOrBlankTokenAddsNothing() {
         assertThat(gatewayCookie(run(MockServerHttpRequest.get("/mvc/page").build(), null))).isNull();
         assertThat(gatewayCookie(run(MockServerHttpRequest.get("/mvc/page").header("X-SSO-Token", "").build(), null))).isNull();
     }
 
     @Test
-    void plainStaleOrOtherUsersAssertionIsReplaced() {
-        for (String value : new String[]{"y", assertions.issue("admin"), at(NOW.minusSeconds(151)).issue("y")}) {
-            assertThat(issuedFor(MockServerHttpRequest.get("/mvc/page")
-                    .cookie(new HttpCookie("GATEWAY_SSO", value)).header("X-SSO-Token", "y").build()))
-                    .as(value).isEqualTo("y");
+    void everyUnauthenticatedExchangeGetsANewAssertion() {
+        for (String value : new String[]{ISSUER.issue("y"), "y", ISSUER.issue("admin")}) {
+            ResponseCookie issued = gatewayCookie(run(MockServerHttpRequest.get("/mvc/page")
+                    .cookie(new HttpCookie("GATEWAY_SSO", value)).header("X-SSO-Token", "y").build(), null));
+            assertThat(issued.getValue()).as(value).isNotEqualTo(value);
+            assertThat(authServer.verifyOnce(issued.getValue())).isEqualTo("y");
         }
     }
 

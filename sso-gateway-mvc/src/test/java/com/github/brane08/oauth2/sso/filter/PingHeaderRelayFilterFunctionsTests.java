@@ -28,7 +28,7 @@ class PingHeaderRelayFilterFunctionsTests {
     }
 
     @Test
-    void relaysPingUserHeaderButNoCookies() throws Exception {
+    void relaysPingUserHeaderAndLeavesCookiesToStripGatewayCookies() throws Exception {
         MockHttpServletRequest servletRequest = new MockHttpServletRequest("GET", "/mvc/page");
         servletRequest.addHeader(PingHeaderRelayFilterFunctions.PING_USER_HEADER, "alice");
         servletRequest.addHeader("Cookie", "GATEWAY_SSO=signed; GTWYSESSIONID=s; OTHER=x");
@@ -38,8 +38,7 @@ class PingHeaderRelayFilterFunctionsTests {
         ServerRequest forwarded = relay(servletRequest);
 
         assertThat(forwarded.headers().header(PingHeaderRelayFilterFunctions.PING_USER_HEADER)).containsExactly("alice");
-        // the signed assertion is a credential for the auth server: it never reaches a backend
-        assertThat(forwarded.headers().header("Cookie")).isEmpty();
+        assertThat(forwarded.headers().header("Cookie")).containsExactly("GATEWAY_SSO=signed; GTWYSESSIONID=s; OTHER=x");
     }
 
     @Test

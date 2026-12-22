@@ -1,0 +1,17 @@
+# Local debugging only: publishes the services that docker-compose.yml keeps internal.
+#   docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+# Note: in the ping-preauth profile the gateway trusts any Sm_user header, so never publish
+# 8078 beyond localhost.
+services:
+  postgres:
+    ports: ["127.0.0.1:5432:5432"]
+  sso-gateway-mvc:
+    ports: ["127.0.0.1:8078:8078"]
+  sso-gateway:
+    ports: ["127.0.0.1:8079:8078"]
+  sso-client1:
+    ports: ["127.0.0.1:8081:8081"]
+  sso-client2:
+    ports: ["127.0.0.1:8082:8082"]
+  sso-client3:
+    ports: ["127.0.0.1:8083:8083"]

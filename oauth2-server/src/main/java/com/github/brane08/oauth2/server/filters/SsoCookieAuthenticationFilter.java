@@ -1,6 +1,7 @@
 package com.github.brane08.oauth2.server.filters;
 
 import com.github.brane08.oauth2.server.web.utils.RequestUtils;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionVerifier;
 import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -35,7 +36,7 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
             LoggerFactory.getLogger(SsoCookieAuthenticationFilter.class);
 
     private final AuthenticationManager authenticationManager;
-    private final SsoAssertions ssoAssertions;
+    private final SsoAssertionVerifier ssoAssertionVerifier;
     private final SecurityContextRepository securityContextRepository;
     private final SessionAuthenticationStrategy sessionAuthenticationStrategy;
     private final AuthenticationSuccessHandler successHandler;
@@ -50,7 +51,7 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/oauth2/authorize/**"));
 
     public SsoCookieAuthenticationFilter(AuthenticationManager authenticationManager,
-                                         SsoAssertions ssoAssertions,
+                                         SsoAssertionVerifier ssoAssertionVerifier,
                                          SecurityContextRepository securityContextRepository,
                                          SessionAuthenticationStrategy sessionAuthenticationStrategy,
                                          AuthenticationSuccessHandler successHandler,
@@ -61,7 +62,7 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
                                          String gatewayBaseUrl,
                                          boolean useRedirectInFilter) {
         this.authenticationManager = authenticationManager;
-        this.ssoAssertions = ssoAssertions;
+        this.ssoAssertionVerifier = ssoAssertionVerifier;
         this.securityContextRepository = securityContextRepository;
         this.sessionAuthenticationStrategy = sessionAuthenticationStrategy;
         this.successHandler = successHandler;
@@ -94,7 +95,7 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        // a forged, expired or plain-username cookie counts as no cookie: the gateway reissues one
+        // a forged, expired, replayed or plain-username cookie counts as no cookie: the gateway issues a new one
         String ssoUser = verifiedGatewayUser(request);
         if (ssoUser == null) {
             if (useRedirectInFilter) {
@@ -163,7 +164,7 @@ public class SsoCookieAuthenticationFilter extends OncePerRequestFilter {
         if (cookie == null || cookie.getValue() == null) {
             return null;
         }
-        String user = ssoAssertions.verify(cookie.getValue());
+        String user = ssoAssertionVerifier.verifyOnce(cookie.getValue());
         if (user == null) {
             LOG.debug("Rejected {} cookie that is not a valid assertion, uri: {}", SsoAssertions.COOKIE_NAME, request.getRequestURI());
         }

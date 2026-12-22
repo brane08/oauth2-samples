@@ -43,9 +43,6 @@ spring:
 logging:
   level:
     root: info
-    "org.springframework.security.web": info
-    "org.springframework.web": debug
-    "org.thymeleaf": debug
 
 management:
   health:

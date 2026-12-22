@@ -3,6 +3,7 @@ package com.github.brane08.oauth2.sso.config;
 import com.mongodb.*;
 import com.mongodb.reactivestreams.client.MongoClient;
 import com.mongodb.reactivestreams.client.MongoClients;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.mongodb.ReactiveMongoDatabaseFactory;
@@ -16,11 +17,11 @@ import java.util.concurrent.TimeUnit;
 @EnableMongoWebSession(maxInactiveIntervalInSeconds = 3600)
 public class MongoSessionConfig {
 
+    static final String DEFAULT_URI = "mongodb://prore:password@localhost:27017/gateway?authSource=admin";
+
     @Bean
-    public MongoClient mongoClient() {
-        ConnectionString connString = new ConnectionString(
-                "mongodb://prore:password@localhost:27017/gateway?authSource=admin"
-        );
+    public MongoClient mongoClient(@Value("${spring.mongodb.uri:" + DEFAULT_URI + "}") String uri) {
+        ConnectionString connString = new ConnectionString(uri);
         MongoClientSettings settings = MongoClientSettings.builder()
                 .applyConnectionString(connString)
                 .applyToConnectionPoolSettings(builder ->

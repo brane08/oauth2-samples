@@ -1,6 +1,8 @@
 package com.github.brane08.oauth2.sso;
 
-import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
+import com.github.brane08.oauth2.sso.assertion.PemKeys;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionVerifier;
+import org.springframework.core.io.ClassPathResource;
 import com.github.brane08.oauth2.sso.client.MongoOAuth2AuthorizedClientService;
 import org.mongodb.spring.session.MongoIndexedSessionRepository;
 import org.mongodb.spring.session.MongoSession;
@@ -48,8 +50,10 @@ class SsoGatewayMvcApplicationTests {
     @Autowired
     WebApplicationContext context;
 
-    @Autowired
-    SsoAssertions ssoAssertions;
+    /** The auth server's side of the test key pair. */
+    final SsoAssertionVerifier authServer = new SsoAssertionVerifier(
+            PemKeys.publicKey(new ClassPathResource("sso-assertion-test.pub")), "sso-gateway", "oauth2-server",
+            java.time.Clock.systemUTC());
 
     MockMvc mvc() {
         return MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
@@ -62,7 +66,9 @@ class SsoGatewayMvcApplicationTests {
     @Test
     void publicPagesRenderWithoutLogin() throws Exception {
         mvc().perform(get("/home")).andExpect(status().isOk())
-                .andExpect(content().string(containsString("gateway home page")));
+                .andExpect(content().string(containsString("gateway home page")))
+                .andExpect(content().string(containsString("action=\"/logout\"")))
+                .andExpect(content().string(containsString("name=\"_csrf\"")));
         mvc().perform(get("/about")).andExpect(status().isOk());
     }
 
@@ -74,14 +80,33 @@ class SsoGatewayMvcApplicationTests {
     }
 
     @Test
+    void logoutNeedsCsrfAndSendsAnOidcUserThroughTheAuthServer() throws Exception {
+        mvc().perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/logout"))
+                .andExpect(status().isForbidden());
+
+        var idToken = new org.springframework.security.oauth2.core.oidc.OidcIdToken("id-token", Instant.now(),
+                Instant.now().plusSeconds(60), java.util.Map.of("sub", "user1"));
+        var user = new org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser(
+                org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_USER"), idToken);
+        mvc().perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/logout")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(
+                                new org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken(
+                                        user, user.getAuthorities(), "client-oidc"))))
+                .andExpect(status().isFound())
+                .andExpect(redirectedUrl("https://auth.example.local:8077/connect/logout?id_token_hint=id-token"
+                        + "&post_logout_redirect_uri=http://localhost/home"));
+    }
+
+    @Test
     void ssoHeaderIsTurnedIntoGatewayCookieByTheSecurityChain() throws Exception {
         String assertion = mvc().perform(get("/home").header("X-SSO-Token", "user1"))
                 .andExpect(status().isOk())
-                .andExpect(cookie().maxAge("GATEWAY_SSO", 300))
+                .andExpect(cookie().maxAge("GATEWAY_SSO", 60))
                 .andExpect(cookie().httpOnly("GATEWAY_SSO", true))
                 .andExpect(cookie().secure("GATEWAY_SSO", true))
                 .andReturn().getResponse().getCookie("GATEWAY_SSO").getValue();
-        assertThat(ssoAssertions.verify(assertion)).as("a signed assertion for the SSO user").isEqualTo("user1");
+        assertThat(authServer.verifyOnce(assertion)).as("a signed assertion for the SSO user").isEqualTo("user1");
     }
 
     @Test

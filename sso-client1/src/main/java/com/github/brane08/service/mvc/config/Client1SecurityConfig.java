@@ -17,7 +17,10 @@ public class Client1SecurityConfig {
     @Bean
     public SecurityFilterChain authorizationServerSecurityFilterChain(HttpSecurity http) throws Exception {
         http.sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(ahr -> ahr.requestMatchers(STATIC_PATTERNS).permitAll().anyRequest().authenticated())
+                // health: the container healthcheck probes readiness without a token
+                .authorizeHttpRequests(ahr -> ahr.requestMatchers(STATIC_PATTERNS).permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .anyRequest().authenticated())
                 .oauth2ResourceServer(ors -> ors.jwt(Customizer.withDefaults()));
         return http.build();
     }

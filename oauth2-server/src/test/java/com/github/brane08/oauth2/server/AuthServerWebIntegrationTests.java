@@ -1,6 +1,7 @@
 package com.github.brane08.oauth2.server;
 
-import com.github.brane08.oauth2.sso.assertion.SsoAssertionProperties;
+import com.github.brane08.oauth2.sso.assertion.PemKeys;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionIssuer;
 import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
@@ -22,6 +24,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPrivateKey;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Base64;
 
@@ -51,8 +56,10 @@ class AuthServerWebIntegrationTests {
     @Autowired
     WebApplicationContext context;
 
-    @Autowired
-    SsoAssertions ssoAssertions;
+    /** Plays the gateway: holds the private half of the test key pair the server verifies with. */
+    static final SsoAssertionIssuer GATEWAY_ISSUER = new SsoAssertionIssuer(
+            PemKeys.privateKey(new ClassPathResource("sso-assertion-test.key")),
+            "sso-gateway", "oauth2-server", Duration.ofSeconds(60), Clock.systemUTC());
 
     MockMvc mvc;
 
@@ -143,11 +150,14 @@ class AuthServerWebIntegrationTests {
 
     @Test
     void plainUsernameForgedOrForeignAssertionIsNotALogin() throws Exception {
-        SsoAssertions otherSecret = new SsoAssertions(new SsoAssertionProperties(
-                "not-the-shared-secret-0123456789abcdef", "sso-gateway", "oauth2-server", Duration.ofMinutes(5)));
-        SsoAssertions otherAudience = new SsoAssertions(new SsoAssertionProperties(
-                "test-assertion-secret-0123456789abcdef", "sso-gateway", "another-service", Duration.ofMinutes(5)));
-        for (String value : new String[]{"user1", otherSecret.issue("user1"), otherAudience.issue("user1")}) {
+        KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
+        rsa.initialize(2048);
+        SsoAssertionIssuer otherKey = new SsoAssertionIssuer((RSAPrivateKey) rsa.generateKeyPair().getPrivate(),
+                "sso-gateway", "oauth2-server", Duration.ofSeconds(60), Clock.systemUTC());
+        SsoAssertionIssuer otherAudience = new SsoAssertionIssuer(
+                PemKeys.privateKey(new ClassPathResource("sso-assertion-test.key")),
+                "sso-gateway", "another-service", Duration.ofSeconds(60), Clock.systemUTC());
+        for (String value : new String[]{"user1", otherKey.issue("user1"), otherAudience.issue("user1")}) {
             mvc.perform(get(AUTHORIZE).accept(MediaType.TEXT_HTML).cookie(new Cookie("GATEWAY_SSO", value)))
                     .andExpect(status().isFound())
                     .andExpect(header().string(HttpHeaders.LOCATION, GATEWAY + "?sso_continue=1"));
@@ -156,8 +166,21 @@ class AuthServerWebIntegrationTests {
         }
     }
 
-    private Cookie gatewayCookie(String username) {
-        return new Cookie(SsoAssertions.COOKIE_NAME, ssoAssertions.issue(username));
+    @Test
+    void anAssertionLogsInOnlyOnce() throws Exception {
+        Cookie cookie = gatewayCookie("user1");
+        mvc.perform(get(AUTHORIZE).accept(MediaType.TEXT_HTML).cookie(cookie))
+                .andExpect(status().isFound())
+                .andExpect(header().string(HttpHeaders.LOCATION, org.hamcrest.Matchers.containsString("/oauth2/authorize")));
+
+        // replayed in a fresh session (e.g. a captured cookie): back to the gateway for a new one
+        mvc.perform(get(AUTHORIZE).accept(MediaType.TEXT_HTML).cookie(cookie))
+                .andExpect(status().isFound())
+                .andExpect(header().string(HttpHeaders.LOCATION, GATEWAY + "?sso_continue=1"));
+    }
+
+    private static Cookie gatewayCookie(String username) {
+        return new Cookie(SsoAssertions.COOKIE_NAME, GATEWAY_ISSUER.issue(username));
     }
 
     @Test

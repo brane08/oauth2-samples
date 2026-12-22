@@ -1,5 +1,6 @@
 package com.github.brane08.oauth2.sso.web;
 
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionIssuer;
 import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -17,18 +18,18 @@ import java.io.IOException;
 /**
  * Turns the identity the fronting SSO injects ({@code X-SSO-Token} header, or the {@code SSO_TOKEN}
  * cookie) into the {@value SsoAssertions#COOKIE_NAME} cookie the auth server trusts: a signed,
- * short-lived assertion, reissued when it is missing, invalid, for another user, or past half its
- * lifetime.
+ * short-lived, single-use assertion, issued afresh on every request that is not yet authenticated
+ * here, so the one the browser carries to the auth server's login is always unused.
  */
 public class SsoCookieTransformationFilter extends OncePerRequestFilter {
 
     private static final String ORIGINAL_SSO_COOKIE = "SSO_TOKEN";
     private static final String SSO_TOKEN_HEADER = "X-SSO-Token";
 
-    private final SsoAssertions ssoAssertions;
+    private final SsoAssertionIssuer ssoAssertionIssuer;
 
-    public SsoCookieTransformationFilter(SsoAssertions ssoAssertions) {
-        this.ssoAssertions = ssoAssertions;
+    public SsoCookieTransformationFilter(SsoAssertionIssuer ssoAssertionIssuer) {
+        this.ssoAssertionIssuer = ssoAssertionIssuer;
     }
 
     @Override
@@ -43,26 +44,22 @@ public class SsoCookieTransformationFilter extends OncePerRequestFilter {
 
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
-            issueAssertionIfNeeded(request, response);
+            issueAssertion(request, response);
         }
         filterChain.doFilter(request, response);
     }
 
-    private void issueAssertionIfNeeded(HttpServletRequest request, HttpServletResponse response) {
+    private void issueAssertion(HttpServletRequest request, HttpServletResponse response) {
         String ssoUser = getHeaderOrCookie(request);
         if (ssoUser == null || ssoUser.isBlank()) {
             return;
         }
-        Cookie existing = WebUtils.getCookie(request, SsoAssertions.COOKIE_NAME);
-        if (existing != null && ssoAssertions.isFreshFor(existing.getValue(), ssoUser)) {
-            return;
-        }
-        Cookie gatewayCookie = new Cookie(SsoAssertions.COOKIE_NAME, ssoAssertions.issue(ssoUser));
+        Cookie gatewayCookie = new Cookie(SsoAssertions.COOKIE_NAME, ssoAssertionIssuer.issue(ssoUser));
         gatewayCookie.setPath("/");
         gatewayCookie.setHttpOnly(true);
         gatewayCookie.setSecure(true);
         gatewayCookie.setDomain("example.local");
-        gatewayCookie.setMaxAge((int) ssoAssertions.ttl().toSeconds());
+        gatewayCookie.setMaxAge((int) ssoAssertionIssuer.ttl().toSeconds());
         gatewayCookie.setAttribute("SameSite", "None");
         response.addCookie(gatewayCookie);
     }

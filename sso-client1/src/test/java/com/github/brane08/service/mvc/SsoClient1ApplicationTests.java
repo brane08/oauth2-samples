@@ -48,6 +48,12 @@ class SsoClient1ApplicationTests {
     }
 
     @Test
+    void healthIsOpenForTheContainerHealthcheck() throws Exception {
+        mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/env")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void apiReportsTheCallingUser() throws Exception {
         mvc.perform(get("/api").with(jwt().jwt(j -> j.subject("alice"))))
                 .andExpect(status().isOk())

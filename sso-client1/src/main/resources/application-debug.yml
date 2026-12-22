@@ -1,0 +1,7 @@
+# Local troubleshooting only (SPRING_PROFILES_ACTIVE=debug): verbose security logging.
+logging:
+  level:
+    root: info
+    "org.springframework.security.web": info
+    "org.springframework.web": debug
+    "org.thymeleaf": debug

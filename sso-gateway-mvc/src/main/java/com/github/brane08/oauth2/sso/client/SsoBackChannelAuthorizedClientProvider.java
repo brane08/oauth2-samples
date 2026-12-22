@@ -57,7 +57,7 @@ public class SsoBackChannelAuthorizedClientProvider implements OAuth2AuthorizedC
     private final Function<String, String> assertionIssuer;
     private final Supplier<HttpServletRequest> currentRequest;
 
-    /** @param assertionIssuer username to signed assertion, e.g. {@code ssoAssertions::issue} */
+    /** @param assertionIssuer username to signed assertion, e.g. {@code ssoAssertionIssuer::issue} */
     public SsoBackChannelAuthorizedClientProvider(OAuth2AuthorizationRequestResolver authorizationRequestResolver,
                                                   OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> tokenResponseClient,
                                                   RestClient restClient,

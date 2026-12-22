@@ -1,6 +1,6 @@
 package com.github.brane08.oauth2.sso.config;
 
-import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionIssuer;
 import com.github.brane08.oauth2.sso.client.SsoBackChannelAuthorizedClientProvider;
 import com.github.brane08.oauth2.sso.web.PingPreAuthenticationFilter;
 import org.apache.hc.client5.http.config.RequestConfig;
@@ -47,7 +47,7 @@ public class PingPreAuthSecurityConfig {
     OAuth2AuthorizedClientManager authorizedClientManager(ClientRegistrationRepository clientRegistrations,
                                                           OAuth2AuthorizedClientService authorizedClientService,
                                                           PoolingHttpClientConnectionManagerBuilder connectionManagerBuilder,
-                                                          SsoAssertions ssoAssertions) {
+                                                          SsoAssertionIssuer ssoAssertionIssuer) {
         RestClient backChannel = backChannelRestClient(connectionManagerBuilder);
         RestClient tokenEndpoint = tokenEndpointRestClient(backChannel);
         RestClientAuthorizationCodeTokenResponseClient tokenClient = new RestClientAuthorizationCodeTokenResponseClient();
@@ -58,7 +58,7 @@ public class PingPreAuthSecurityConfig {
                 .provider(new SsoBackChannelAuthorizedClientProvider(
                         new DefaultOAuth2AuthorizationRequestResolver(clientRegistrations,
                                 OAuth2AuthorizationRequestRedirectFilter.DEFAULT_AUTHORIZATION_REQUEST_BASE_URI),
-                        tokenClient, backChannel, ssoAssertions::issue))
+                        tokenClient, backChannel, ssoAssertionIssuer::issue))
                 .build();
         DefaultOAuth2AuthorizedClientManager manager = new DefaultOAuth2AuthorizedClientManager(clientRegistrations,
                 new AuthenticatedPrincipalOAuth2AuthorizedClientRepository(authorizedClientService));

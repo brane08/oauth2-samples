@@ -138,14 +138,14 @@ class AuthServerIT extends E2eTest {
 
     /**
      * Reaching the auth server directly (port 8077) with a username cookie, an assertion signed
-     * with another key, or an expired one is no login: no code, back to the gateway.
+     * with a key other than the gateway's, or an expired one is no login: no code, back to the gateway.
      */
     @Test
     void unsignedForgedOrExpiredAssertionsAreNotALogin() throws Exception {
         String[] cookies = {
                 "user1",
-                ssoAssertion("user1", "an-attackers-guess-of-the-secret-xx", Instant.now().plusSeconds(300)),
-                ssoAssertion("user1", Urls.SSO_ASSERTION_SECRET, Instant.now().minusSeconds(120))
+                ssoAssertion("user1", foreignKey(), Instant.now().plusSeconds(60)),
+                ssoAssertion("user1", gatewayKey(), Instant.now().minusSeconds(120))
         };
         String authorize = Urls.AUTH + "/oauth2/authorize?response_type=code&client_id=" + Urls.CLIENT_ID
                 + "&scope=openid&redirect_uri=" + URLEncoder.encode(Urls.REDIRECT_URI, StandardCharsets.UTF_8)
@@ -162,6 +162,25 @@ class AuthServerIT extends E2eTest {
             assertThat(browser.get(Urls.AUTH + "/userinfo", "Accept", "application/json").statusCode())
                     .as("no auth-server session either").isEqualTo(401);
         }
+    }
+
+    /** A captured assertion is worth one login: replayed from another browser it gets no code. */
+    @Test
+    void anAssertionIsAcceptedOnlyOnce() throws Exception {
+        String assertion = ssoAssertion("user1");
+        String authorize = Urls.AUTH + "/oauth2/authorize?response_type=code&client_id=" + Urls.CLIENT_ID
+                + "&scope=openid&redirect_uri=" + URLEncoder.encode(Urls.REDIRECT_URI, StandardCharsets.UTF_8)
+                + "&code_challenge=" + "x".repeat(43) + "&code_challenge_method=S256";
+
+        Browser first = new Browser();
+        first.addDomainCookie("GATEWAY_SSO", assertion);
+        assertThat(first.get(authorize, "Accept", Browser.HTML).headers().firstValue("Location").orElseThrow())
+                .as("logged in, resumes the authorize request").startsWith(Urls.AUTH + "/oauth2/authorize");
+
+        Browser replay = new Browser();
+        replay.addDomainCookie("GATEWAY_SSO", assertion);
+        assertThat(replay.get(authorize, "Accept", Browser.HTML).headers().firstValue("Location").orElseThrow())
+                .startsWith(Urls.SSO + "?sso_continue=");
     }
 
     /** Follows the auth server's own redirects (session resume) until it redirects to the client. */

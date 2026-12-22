@@ -60,6 +60,13 @@
     </dependency>
     <dependency>
       <groupId>com.github.brane08.oauth2</groupId>
+      <artifactId>sso-gateway</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.github.brane08.oauth2</groupId>
       <artifactId>sso-gateway-mvc</artifactId>
       <version>${project.version}</version>
       <scope>test</scope>

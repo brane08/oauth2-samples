@@ -1,7 +1,9 @@
 name: oauth2-samples
 
-# Local stack: https://sso.example.local:8040 (httpd SSO simulator) -> sso-gateway-mvc -> clients,
-# with the auth server at https://auth.example.local:8077.
+# Local stack: the httpd SSO simulator fronts both gateways, which route to the same clients,
+# with the auth server at https://auth.example.local:8077:
+#   https://sso.example.local:8040       -> sso-gateway-mvc (servlet)
+#   https://sso-flux.example.local:8041  -> sso-gateway     (reactive)
 #
 #   (cd certs && ./generate-certs.sh)          # once
 #   docker compose up -d --build                # builds every app inside Docker
@@ -10,8 +12,12 @@ name: oauth2-samples
 #   mvn -DskipTests package && mvn -DskipTests -Pproduction -pl sso-client3 -am package
 #   APP_IMAGE_TARGET=prebuilt docker compose up -d --build
 #
+# Needs a .env with the secrets (cp .env.example .env, then edit). Only the edge (8040, 8041) and
+# the auth server (8077, where browsers are redirected to log in) are published; add
+# -f docker-compose.debug.yml to reach the gateway, clients and Postgres from the host.
+#
 # Browser/curl on the host need these names to resolve to 127.0.0.1:
-#   auth.example.local sso.example.local gateway.example.local
+#   auth.example.local sso.example.local sso-flux.example.local
 
 x-build: &build
   context: .
@@ -30,17 +36,33 @@ x-ssl-env: &ssl-env
 x-db-env: &db-env
   SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/prore?currentSchema=oauth2
   SPRING_DATASOURCE_USERNAME: postgres
-  SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-changeit}
+  SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
 
 x-sakila-env: &sakila-env
   SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/sakila?currentSchema=public
   SPRING_DATASOURCE_USERNAME: postgres
-  SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-changeit}
+  SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
 
-# The GATEWAY_SSO cookie is an HS256 assertion: the gateway signs it, the auth server verifies it.
-# Set SSO_ASSERTION_SECRET (32+ bytes, e.g. `openssl rand -base64 48`) for anything but local use.
-x-sso-assertion-env: &sso-assertion-env
-  SSO_ASSERTION_SECRET: ${SSO_ASSERTION_SECRET:-local-dev-sso-assertion-secret-change-me}
+# The GATEWAY_SSO cookie is an RS256 assertion: the gateway signs it with the private key, the
+# auth server verifies it with the public key (certs/generate-assertion-key.sh).
+x-sso-signer-env: &sso-signer-env
+  SSO_ASSERTION_PRIVATEKEY: file:/certs/sso-assertion.key
+
+# Actuator on plain HTTP, bound to the container's loopback only: the healthchecks read readiness
+# from it, and it is reachable neither from the network nor through the gateway.
+x-management-env: &management-env
+  MANAGEMENT_SERVER_PORT: "9090"
+  MANAGEMENT_SERVER_ADDRESS: 127.0.0.1
+  MANAGEMENT_SERVER_SSL_ENABLED: "false"
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+
+x-readiness: &readiness
+  # bash /dev/tcp: the JRE images have no curl or wget
+  test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9090 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+  interval: 5s
+  timeout: 3s
+  retries: 60
 
 x-certs: &certs
   - ./certs:/certs:ro
@@ -61,7 +83,7 @@ services:
     environment:
       POSTGRES_DB: prore
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       # init scripts run once, on an empty volume, in file-name order
@@ -69,8 +91,6 @@ services:
       - ./schema/create.sql:/docker-entrypoint-initdb.d/10-create.sql:ro
       - ./schema/seed.sql:/docker-entrypoint-initdb.d/20-seed.sql:ro
       - ./docker/postgres-init/30-sakila.sql:/docker-entrypoint-initdb.d/30-sakila.sql:ro
-    ports:
-      - "5432:5432"
     networks:
       sso-net:
         aliases:
@@ -85,7 +105,7 @@ services:
     image: mongo:7
     environment:
       MONGO_INITDB_ROOT_USERNAME: prore
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-password}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?set MONGO_PASSWORD in .env (see .env.example)}
     volumes:
       - mongo-data:/data/db
     networks:
@@ -109,9 +129,11 @@ services:
       mongo:
         condition: service_healthy
     environment:
-      <<: [*ssl-env, *db-env, *sso-assertion-env]
-      SPRING_MONGODB_URI: mongodb://prore:${MONGO_PASSWORD:-password}@mongo:27017/sas?authSource=admin
-      DEFAULT_CLIENT_SECRET: ${DEFAULT_CLIENT_SECRET:-changeit}
+      <<: [*ssl-env, *db-env, *management-env]
+      SPRING_MONGODB_URI: mongodb://prore:${MONGO_PASSWORD}@mongo:27017/sas?authSource=admin
+      # verify only: this service never gets the private key's path
+      SSO_ASSERTION_PUBLICKEY: file:/certs/sso-assertion.pub
+      DEFAULT_CLIENT_SECRET: ${DEFAULT_CLIENT_SECRET:?set DEFAULT_CLIENT_SECRET in .env (see .env.example)}
       # writable: the signing key is generated on first start and reused afterwards
       SAS_JWT_SIGNING_KEY_FILE: /keys/jwt-signing-key.json
     volumes:
@@ -123,11 +145,7 @@ services:
           - auth.example.local
     ports:
       - "8077:8077"
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8077"]
-      interval: 5s
-      timeout: 3s
-      retries: 40
+    healthcheck: *readiness
 
   sso-gateway-mvc:
     build:
@@ -140,27 +158,48 @@ services:
       oauth2-server:
         condition: service_healthy
     environment:
-      <<: [*ssl-env, *db-env, *sso-assertion-env]
+      <<: [*ssl-env, *db-env, *management-env, *sso-signer-env]
       SPRING_PROFILES_ACTIVE: ${GATEWAY_PROFILE:-}
-      SPRING_MONGODB_URI: mongodb://prore:${MONGO_PASSWORD:-password}@mongo:27017/gateway?authSource=admin
-      DEFAULT_CLIENT_SECRET: ${DEFAULT_CLIENT_SECRET:-changeit}
+      SPRING_MONGODB_URI: mongodb://prore:${MONGO_PASSWORD}@mongo:27017/gateway?authSource=admin
+      DEFAULT_CLIENT_SECRET: ${DEFAULT_CLIENT_SECRET:?set DEFAULT_CLIENT_SECRET in .env (see .env.example)}
     volumes: *certs
     networks:
       sso-net:
         aliases:
           - gateway.example.local
-    ports:
-      - "8078:8078"
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8078"]
-      interval: 5s
-      timeout: 3s
-      retries: 40
+    healthcheck: *readiness
+
+  # Reactive (WebFlux) gateway: same role as sso-gateway-mvc, behind its own edge host (:8041).
+  # No ping-preauth profile; the default GATEWAY_SSO flow only.
+  sso-gateway:
+    build:
+      <<: *build
+      args:
+        MODULE: sso-gateway
+    depends_on:
+      mongo:
+        condition: service_healthy
+      oauth2-server:
+        condition: service_healthy
+    environment:
+      <<: [*ssl-env, *management-env, *sso-signer-env]
+      SPRING_MONGODB_URI: mongodb://prore:${MONGO_PASSWORD}@mongo:27017/gateway-flux?authSource=admin
+      DEFAULT_CLIENT_SECRET: ${DEFAULT_CLIENT_SECRET:?set DEFAULT_CLIENT_SECRET in .env (see .env.example)}
+      # Reactor Netty clients (routes, token endpoint, JWKS) use the JVM default trust store
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/truststore.jks -Djavax.net.ssl.trustStorePassword=changeit
+    volumes: *certs
+    networks:
+      sso-net:
+        aliases:
+          - gateway-flux.example.local
+    healthcheck: *readiness
 
   httpd-sso-sim:
     image: httpd:2.4
     depends_on:
       sso-gateway-mvc:
+        condition: service_healthy
+      sso-gateway:
         condition: service_healthy
     volumes:
       - ./docker/httpd/sso-sim.conf:/usr/local/apache2/conf/extra/sso-sim.conf:ro
@@ -173,16 +212,10 @@ services:
       sso-net:
         aliases:
           - sso.example.local
+          - sso-flux.example.local
     ports:
       - "8040:8040"
-
-  # Reactive alternative to sso-gateway-mvc — same role/port, don't run both at once.
-  # sso-gateway:
-  #   build:
-  #     <<: *build
-  #     args:
-  #       MODULE: sso-gateway
-  #   ...
+      - "8041:8041"
 
   sso-client1:
     build:
@@ -195,19 +228,13 @@ services:
       oauth2-server:
         condition: service_healthy
     environment:
-      <<: [*ssl-env, *sakila-env]
+      <<: [*ssl-env, *sakila-env, *management-env]
     volumes: *certs
     networks:
       sso-net:
         aliases:
           - client1.example.local
-    ports:
-      - "8081:8081"
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
-      interval: 5s
-      timeout: 3s
-      retries: 40
+    healthcheck: *readiness
 
   sso-client2:
     build:
@@ -218,19 +245,13 @@ services:
       oauth2-server:
         condition: service_healthy
     environment:
-      <<: *ssl-env
+      <<: [*ssl-env, *management-env]
     volumes: *certs
     networks:
       sso-net:
         aliases:
           - client2.example.local
-    ports:
-      - "8082:8082"
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8082"]
-      interval: 5s
-      timeout: 3s
-      retries: 40
+    healthcheck: *readiness
 
   sso-client3:
     build:
@@ -245,16 +266,10 @@ services:
       oauth2-server:
         condition: service_healthy
     environment:
-      <<: [*ssl-env, *sakila-env]
+      <<: [*ssl-env, *sakila-env, *management-env]
     volumes: *certs
     networks:
       sso-net:
         aliases:
           - client3.example.local
-    ports:
-      - "8083:8083"
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8083"]
-      interval: 5s
-      timeout: 3s
-      retries: 40
+    healthcheck: *readiness

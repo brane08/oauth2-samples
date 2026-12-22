@@ -8,7 +8,7 @@ import com.github.brane08.oauth2.server.service.LocalUserDetailsService;
 import com.github.brane08.oauth2.server.web.SsoAuthenticationProvider;
 import com.github.brane08.oauth2.server.web.utils.RequestUtils;
 import com.github.brane08.oauth2.sso.assertion.SsoAssertionProperties;
-import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionVerifier;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
@@ -304,22 +304,22 @@ public class JdbcAuthServerConfig {
         return new SsoAuthenticationProvider(userDetailsService);
     }
 
-    /** Verifies the signed GATEWAY_SSO assertion; fails startup without a shared secret. */
+    /** Verifies the gateway-signed GATEWAY_SSO assertion; fails startup without the public key. */
     @Bean
-    SsoAssertions ssoAssertions(SsoAssertionProperties properties) {
-        return new SsoAssertions(properties);
+    SsoAssertionVerifier ssoAssertionVerifier(SsoAssertionProperties properties) {
+        return new SsoAssertionVerifier(properties);
     }
 
     @Bean
     SsoCookieAuthenticationFilter cookieFilter(AuthenticationManager authenticationManager,
-                                               SsoAssertions ssoAssertions,
+                                               SsoAssertionVerifier ssoAssertionVerifier,
                                                SecurityContextRepository contextRepository,
                                                SessionAuthenticationStrategy sessionAuthenticationStrategy,
                                                AuthenticationSuccessHandler successHandler,
                                                RequestCache requestCache,
                                                @Value("${sas.gateway-url}") String gatewayBaseUrl,
                                                @Value("${sas.use-redirect-in-filter}") boolean useRedirectInFilter) {
-        return new SsoCookieAuthenticationFilter(authenticationManager, ssoAssertions, contextRepository, sessionAuthenticationStrategy,
+        return new SsoCookieAuthenticationFilter(authenticationManager, ssoAssertionVerifier, contextRepository, sessionAuthenticationStrategy,
                 successHandler, requestCache,
                 staticResourcesMatcher, publicPathMatcher, oauth2ProtectedMatcher, gatewayBaseUrl, useRedirectInFilter);
     }
