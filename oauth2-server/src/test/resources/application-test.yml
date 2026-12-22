@@ -1,0 +1,24 @@
+# In-memory H2 (PostgreSQL mode) loaded with the real schema, so tests need no external database.
+spring:
+  datasource:
+    url: "jdbc:h2:mem:prore;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1;INIT=CREATE SCHEMA IF NOT EXISTS oauth2\\;SET SCHEMA oauth2"
+    driver-class-name: "org.h2.Driver"
+    username: "sa"
+    password: ""
+  data:
+    jdbc:
+      # generate the same SQL as production (PostgreSQL), not H2-flavoured SQL
+      dialect: postgresql
+  sql:
+    init:
+      mode: always
+      schema-locations: "file:${user.dir}/../schema/create.sql"
+      data-locations: "classpath:test-data.sql"
+
+sas:
+  default-client-secret: "test-secret"
+  jwt-signing-key-file: "${user.dir}/target/test-jwt-signing-key.json"
+
+sso:
+  assertion:
+    secret: "test-assertion-secret-0123456789abcdef"

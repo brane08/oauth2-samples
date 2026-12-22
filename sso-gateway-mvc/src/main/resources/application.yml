@@ -17,7 +17,13 @@ server:
         secure: false
         same-site: lax
         name: "GTWYSESSIONID"
-  forward-headers-strategy: native
+  # Boot 4.2+: replaces the deprecated server.forward-headers-strategy (was "native": Tomcat RemoteIpValve)
+  request:
+    header:
+      forwarded:
+        strategy: web-server
+        naming: x-forwarded
+        use-prefix: false
   tomcat:
     accept-count: 300
     redirect-context-root: false
@@ -123,3 +129,12 @@ management:
       enabled: true
     readinessstate:
       enabled: true
+
+# The GATEWAY_SSO cookie is an HS256 assertion signed with this secret, shared with the auth
+# server (at least 32 bytes). There is no default: startup fails until SSO_ASSERTION_SECRET is set.
+sso:
+  assertion:
+    secret: "${SSO_ASSERTION_SECRET:}"
+    issuer: sso-gateway
+    audience: oauth2-server
+    ttl: 5m

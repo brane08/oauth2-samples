@@ -1,0 +1,9 @@
+.git
+.idea
+.env
+certs
+ui-client1
+sso-server
+**/node_modules
+**/target/*
+!**/target/*.jar

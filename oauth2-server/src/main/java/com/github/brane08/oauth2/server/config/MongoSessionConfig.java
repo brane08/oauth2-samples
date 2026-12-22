@@ -3,6 +3,7 @@ package com.github.brane08.oauth2.server.config;
 import com.mongodb.*;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -14,11 +15,11 @@ import java.util.concurrent.TimeUnit;
 @EnableMongoHttpSession(maxInactiveIntervalInSeconds = 3600)
 public class MongoSessionConfig {
 
+    static final String DEFAULT_URI = "mongodb://prore:password@localhost:27017/sas?authSource=admin";
+
     @Bean
-    public MongoClient mongoClient() {
-        ConnectionString connString = new ConnectionString(
-                "mongodb://prore:password@localhost:27017/sas?authSource=admin"
-        );
+    public MongoClient mongoClient(@Value("${spring.mongodb.uri:" + DEFAULT_URI + "}") String uri) {
+        ConnectionString connString = new ConnectionString(uri);
         MongoClientSettings settings = MongoClientSettings.builder()
                 .applyConnectionString(connString)
                 .applyToConnectionPoolSettings(builder ->
@@ -35,7 +36,9 @@ public class MongoSessionConfig {
     }
 
     @Bean
-    public MongoTemplate mongoTemplate(MongoClient mongoClient) {
-        return new MongoTemplate(mongoClient, "sas");
+    public MongoTemplate mongoTemplate(MongoClient mongoClient,
+                                       @Value("${spring.mongodb.uri:" + DEFAULT_URI + "}") String uri) {
+        String database = new ConnectionString(uri).getDatabase();
+        return new MongoTemplate(mongoClient, database != null ? database : "sas");
     }
 }

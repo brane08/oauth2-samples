@@ -14,7 +14,7 @@
 
   <properties>
     <java.version>25</java.version>
-    <vaadin.version>25.2.8</vaadin.version>
+    <vaadin.version>25.4.0</vaadin.version>
   </properties>
 
   <dependencyManagement>
@@ -68,6 +68,16 @@
       <artifactId>micrometer-core</artifactId>
     </dependency>
 
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.security</groupId>
+      <artifactId>spring-security-test</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>

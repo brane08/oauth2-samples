@@ -1,5 +1,50 @@
 name: oauth2-samples
 
+# Local stack: https://sso.example.local:8040 (httpd SSO simulator) -> sso-gateway-mvc -> clients,
+# with the auth server at https://auth.example.local:8077.
+#
+#   (cd certs && ./generate-certs.sh)          # once
+#   docker compose up -d --build                # builds every app inside Docker
+#
+# Faster, reusing a host Maven build:
+#   mvn -DskipTests package && mvn -DskipTests -Pproduction -pl sso-client3 -am package
+#   APP_IMAGE_TARGET=prebuilt docker compose up -d --build
+#
+# Browser/curl on the host need these names to resolve to 127.0.0.1:
+#   auth.example.local sso.example.local gateway.example.local
+
+x-build: &build
+  context: .
+  dockerfile: Dockerfile
+  target: ${APP_IMAGE_TARGET:-runtime}
+
+x-ssl-env: &ssl-env
+  SERVER_ADDRESS: 0.0.0.0
+  SERVER_SSL_KEY_STORE: /certs/services.p12
+  SERVER_SSL_KEY_STORE_PASSWORD: changeit
+  SERVER_SSL_KEY_STORE_TYPE: PKCS12
+  SERVER_SSL_TRUST_STORE: /certs/truststore.jks
+  SERVER_SSL_TRUST_STORE_PASSWORD: changeit
+  SERVER_SSL_TRUST_STORE_TYPE: JKS
+
+x-db-env: &db-env
+  SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/prore?currentSchema=oauth2
+  SPRING_DATASOURCE_USERNAME: postgres
+  SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-changeit}
+
+x-sakila-env: &sakila-env
+  SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/sakila?currentSchema=public
+  SPRING_DATASOURCE_USERNAME: postgres
+  SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-changeit}
+
+# The GATEWAY_SSO cookie is an HS256 assertion: the gateway signs it, the auth server verifies it.
+# Set SSO_ASSERTION_SECRET (32+ bytes, e.g. `openssl rand -base64 48`) for anything but local use.
+x-sso-assertion-env: &sso-assertion-env
+  SSO_ASSERTION_SECRET: ${SSO_ASSERTION_SECRET:-local-dev-sso-assertion-secret-change-me}
+
+x-certs: &certs
+  - ./certs:/certs:ro
+
 networks:
   sso-net:
     driver: bridge
@@ -7,6 +52,7 @@ networks:
 volumes:
   postgres-data:
   mongo-data:
+  auth-keys:
 
 services:
 
@@ -15,10 +61,14 @@ services:
     environment:
       POSTGRES_DB: prore
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeit}
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+      # init scripts run once, on an empty volume, in file-name order
+      - ./docker/postgres-init/00-schema.sql:/docker-entrypoint-initdb.d/00-schema.sql:ro
+      - ./schema/create.sql:/docker-entrypoint-initdb.d/10-create.sql:ro
+      - ./schema/seed.sql:/docker-entrypoint-initdb.d/20-seed.sql:ro
+      - ./docker/postgres-init/30-sakila.sql:/docker-entrypoint-initdb.d/30-sakila.sql:ro
     ports:
       - "5432:5432"
     networks:
@@ -26,13 +76,16 @@ services:
         aliases:
           - postgres.example.local
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d prore"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sakila"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 20
 
   mongo:
     image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: prore
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-password}
     volumes:
       - mongo-data:/data/db
     networks:
@@ -40,15 +93,14 @@ services:
         aliases:
           - mongo.example.local
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
       interval: 5s
-      timeout: 3s
-      retries: 10
+      timeout: 5s
+      retries: 20
 
   oauth2-server:
     build:
-      context: .
-      dockerfile: Dockerfile
+      <<: *build
       args:
         MODULE: oauth2-server
     depends_on:
@@ -57,69 +109,66 @@ services:
       mongo:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/prore?currentSchema=oauth2
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
-      DEFAULT_CLIENT_SECRET: ${DEFAULT_CLIENT_SECRET}
-      SERVER_SSL_KEY_STORE: /certs/services.p12
-      SERVER_SSL_KEY_STORE_PASSWORD: changeit
-      SERVER_SSL_KEY_STORE_TYPE: PKCS12
-      SERVER_SSL_TRUST_STORE: /certs/truststore.jks
-      SERVER_SSL_TRUST_STORE_PASSWORD: changeit
-      SERVER_SSL_TRUST_STORE_TYPE: JKS
+      <<: [*ssl-env, *db-env, *sso-assertion-env]
+      SPRING_MONGODB_URI: mongodb://prore:${MONGO_PASSWORD:-password}@mongo:27017/sas?authSource=admin
+      DEFAULT_CLIENT_SECRET: ${DEFAULT_CLIENT_SECRET:-changeit}
+      # writable: the signing key is generated on first start and reused afterwards
+      SAS_JWT_SIGNING_KEY_FILE: /keys/jwt-signing-key.json
     volumes:
       - ./certs:/certs:ro
+      - auth-keys:/keys
     networks:
       sso-net:
         aliases:
           - auth.example.local
     ports:
       - "8077:8077"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8077"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
 
   sso-gateway-mvc:
     build:
-      context: .
-      dockerfile: Dockerfile
+      <<: *build
       args:
         MODULE: sso-gateway-mvc
     depends_on:
-      postgres:
-        condition: service_healthy
       mongo:
         condition: service_healthy
       oauth2-server:
-        condition: service_started
+        condition: service_healthy
     environment:
+      <<: [*ssl-env, *db-env, *sso-assertion-env]
       SPRING_PROFILES_ACTIVE: ${GATEWAY_PROFILE:-}
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/prore?currentSchema=oauth2
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
-      DEFAULT_CLIENT_SECRET: ${DEFAULT_CLIENT_SECRET}
-      SERVER_SSL_KEY_STORE: /certs/services.p12
-      SERVER_SSL_KEY_STORE_PASSWORD: changeit
-      SERVER_SSL_KEY_STORE_TYPE: PKCS12
-      SERVER_SSL_TRUST_STORE: /certs/truststore.jks
-      SERVER_SSL_TRUST_STORE_PASSWORD: changeit
-      SERVER_SSL_TRUST_STORE_TYPE: JKS
-    volumes:
-      - ./certs:/certs:ro
+      SPRING_MONGODB_URI: mongodb://prore:${MONGO_PASSWORD:-password}@mongo:27017/gateway?authSource=admin
+      DEFAULT_CLIENT_SECRET: ${DEFAULT_CLIENT_SECRET:-changeit}
+    volumes: *certs
     networks:
       sso-net:
         aliases:
           - gateway.example.local
     ports:
       - "8078:8078"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8078"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
 
   httpd-sso-sim:
     image: httpd:2.4
     depends_on:
       sso-gateway-mvc:
-        condition: service_started
+        condition: service_healthy
     volumes:
       - ./docker/httpd/sso-sim.conf:/usr/local/apache2/conf/extra/sso-sim.conf:ro
+      - ./certs:/usr/local/apache2/certs:ro
     command: >
-      sh -c "echo 'Include conf/extra/sso-sim.conf' >> /usr/local/apache2/conf/httpd.conf &&
-             httpd-foreground"
+      sh -c "grep -q 'extra/sso-sim.conf' conf/httpd.conf ||
+             echo 'Include conf/extra/sso-sim.conf' >> conf/httpd.conf;
+             exec httpd-foreground"
     networks:
       sso-net:
         aliases:
@@ -130,93 +179,82 @@ services:
   # Reactive alternative to sso-gateway-mvc — same role/port, don't run both at once.
   # sso-gateway:
   #   build:
-  #     context: .
-  #     dockerfile: Dockerfile
+  #     <<: *build
   #     args:
   #       MODULE: sso-gateway
   #   ...
 
   sso-client1:
     build:
-      context: .
-      dockerfile: Dockerfile
+      <<: *build
       args:
         MODULE: sso-client1
     depends_on:
       postgres:
         condition: service_healthy
       oauth2-server:
-        condition: service_started
+        condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/prore?currentSchema=oauth2
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
-      SERVER_SSL_KEY_STORE: /certs/services.p12
-      SERVER_SSL_KEY_STORE_PASSWORD: changeit
-      SERVER_SSL_KEY_STORE_TYPE: PKCS12
-      SERVER_SSL_TRUST_STORE: /certs/truststore.jks
-      SERVER_SSL_TRUST_STORE_PASSWORD: changeit
-      SERVER_SSL_TRUST_STORE_TYPE: JKS
-    volumes:
-      - ./certs:/certs:ro
+      <<: [*ssl-env, *sakila-env]
+    volumes: *certs
     networks:
       sso-net:
         aliases:
           - client1.example.local
     ports:
       - "8081:8081"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
 
   sso-client2:
     build:
-      context: .
-      dockerfile: Dockerfile
+      <<: *build
       args:
         MODULE: sso-client2
     depends_on:
       oauth2-server:
-        condition: service_started
+        condition: service_healthy
     environment:
-      SERVER_SSL_KEY_STORE: /certs/services.p12
-      SERVER_SSL_KEY_STORE_PASSWORD: changeit
-      SERVER_SSL_KEY_STORE_TYPE: PKCS12
-      SERVER_SSL_TRUST_STORE: /certs/truststore.jks
-      SERVER_SSL_TRUST_STORE_PASSWORD: changeit
-      SERVER_SSL_TRUST_STORE_TYPE: JKS
-    volumes:
-      - ./certs:/certs:ro
+      <<: *ssl-env
+    volumes: *certs
     networks:
       sso-net:
         aliases:
           - client2.example.local
     ports:
       - "8082:8082"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8082"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
 
   sso-client3:
     build:
-      context: .
-      dockerfile: Dockerfile
+      <<: *build
       args:
         MODULE: sso-client3
+        # Vaadin production bundle; a dev-mode jar would need Node.js at runtime
+        MAVEN_ARGS: -Pproduction
     depends_on:
       postgres:
         condition: service_healthy
       oauth2-server:
-        condition: service_started
+        condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/prore?currentSchema=oauth2
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
-      SERVER_SSL_KEY_STORE: /certs/services.p12
-      SERVER_SSL_KEY_STORE_PASSWORD: changeit
-      SERVER_SSL_KEY_STORE_TYPE: PKCS12
-      SERVER_SSL_TRUST_STORE: /certs/truststore.jks
-      SERVER_SSL_TRUST_STORE_PASSWORD: changeit
-      SERVER_SSL_TRUST_STORE_TYPE: JKS
-    volumes:
-      - ./certs:/certs:ro
+      <<: [*ssl-env, *sakila-env]
+    volumes: *certs
     networks:
       sso-net:
         aliases:
           - client3.example.local
     ports:
       - "8083:8083"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8083"]
+      interval: 5s
+      timeout: 3s
+      retries: 40

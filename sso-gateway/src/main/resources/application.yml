@@ -9,7 +9,13 @@ server:
     trust-store: "${user.dir}/../certs/truststore.jks"
     trust-store-password: "changeit"
     enabled: true
-  forward-headers-strategy: framework
+  # Boot 4.2+: replaces the deprecated server.forward-headers-strategy (framework transformer; prefix kept as before)
+  request:
+    header:
+      forwarded:
+        strategy: framework
+        naming: x-forwarded
+        use-prefix: true
 
 spring:
   application:
@@ -83,3 +89,12 @@ management:
       enabled: true
     readinessstate:
       enabled: true
+
+# The GATEWAY_SSO cookie is an HS256 assertion signed with this secret, shared with the auth
+# server (at least 32 bytes). There is no default: startup fails until SSO_ASSERTION_SECRET is set.
+sso:
+  assertion:
+    secret: "${SSO_ASSERTION_SECRET:}"
+    issuer: sso-gateway
+    audience: oauth2-server
+    ttl: 5m

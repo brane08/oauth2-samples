@@ -4,6 +4,9 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import com.github.brane08.oauth2.sso.web.PingPreAuthenticationFilter;
 import com.github.brane08.oauth2.sso.web.SsoCookieTransformationFilter;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertionProperties;
+import com.github.brane08.oauth2.sso.assertion.SsoAssertions;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,13 +29,20 @@ import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
 import org.springframework.security.web.savedrequest.RequestCache;
 import org.springframework.security.web.util.matcher.RequestMatcher;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
+import com.github.brane08.oauth2.sso.client.RestClientResourceRetriever;
+import com.nimbusds.jose.jwk.source.JWKSource;
+import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
+import com.nimbusds.jose.proc.SecurityContext;
+import java.net.MalformedURLException;
+import java.net.URI;
 import org.springframework.web.filter.CorsFilter;
 
 import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
+@EnableConfigurationProperties(SsoAssertionProperties.class)
 public class ClientSecurityConfig {
     private final RequestMatcher staticResourcesMatcher;
 
@@ -104,15 +114,24 @@ public class ClientSecurityConfig {
                 .build();
     }
 
+    /** Signs the GATEWAY_SSO assertion the auth server trusts; fails startup without a shared secret. */
     @Bean
-    public SsoCookieTransformationFilter ssoCookieFilter() {
-        return new SsoCookieTransformationFilter();
+    SsoAssertions ssoAssertions(SsoAssertionProperties properties) {
+        return new SsoAssertions(properties);
     }
 
     @Bean
-    JwtDecoder jwtDecoder(RestTemplate restTemplate) {
+    public SsoCookieTransformationFilter ssoCookieFilter(SsoAssertions ssoAssertions) {
+        return new SsoCookieTransformationFilter(ssoAssertions);
+    }
+
+    @Bean
+    JwtDecoder jwtDecoder(RestClient restClient) throws MalformedURLException {
         var issuer = "https://auth.example.local:8077";
-        var decoder = NimbusJwtDecoder.withJwkSetUri(issuer + "/oauth2/jwks").restOperations(restTemplate).build();
+        JWKSource<SecurityContext> jwkSource = JWKSourceBuilder
+                .<SecurityContext>create(URI.create(issuer + "/oauth2/jwks").toURL(), new RestClientResourceRetriever(restClient))
+                .build();
+        var decoder = NimbusJwtDecoder.withJwkSource(jwkSource).build();
         decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer));
         return decoder;
     }

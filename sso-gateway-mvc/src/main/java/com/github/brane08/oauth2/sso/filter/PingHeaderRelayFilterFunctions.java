@@ -1,20 +1,20 @@
 package com.github.brane08.oauth2.sso.filter;
 
-import jakarta.servlet.http.Cookie;
 import org.springframework.cloud.gateway.server.mvc.filter.SimpleFilterSupplier;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.servlet.function.HandlerFilterFunction;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
 
 /**
- * Forwards the pre-auth identity header and the gateway's SSO session cookie to the routed
- * backend, in place of {@code TokenRelay=} for routes running under the {@code ping-preauth}
- * profile (no OAuth2AuthorizedClient exists to relay a bearer token from in that mode).
+ * For routes under the {@code ping-preauth} profile: forwards the pre-auth identity header to the
+ * routed backend and drops the browser's cookies, so neither the gateway session nor the signed
+ * {@code GATEWAY_SSO} assertion (a credential for the auth server) leaves the gateway. Backends
+ * authenticate the user from the bearer token {@code TokenRelay} adds.
  */
 public final class PingHeaderRelayFilterFunctions {
 
     public static final String PING_USER_HEADER = "Sm_user";
-    public static final String SSO_COOKIE_NAME = "GATEWAY_SSO";
 
     private PingHeaderRelayFilterFunctions() {
     }
@@ -22,19 +22,14 @@ public final class PingHeaderRelayFilterFunctions {
     public static HandlerFilterFunction<ServerResponse, ServerResponse> pingHeaderRelay() {
         return (request, next) -> {
             ServerRequest.Builder builder = ServerRequest.from(request);
-
-            request.headers().firstHeader(PING_USER_HEADER)
-                    .ifPresent(user -> builder.header(PING_USER_HEADER, user));
-
-            Cookie[] cookies = request.servletRequest().getCookies();
-            if (cookies != null) {
-                for (Cookie cookie : cookies) {
-                    if (SSO_COOKIE_NAME.equals(cookie.getName())) {
-                        builder.header("Cookie", SSO_COOKIE_NAME + "=" + cookie.getValue());
-                    }
+            String user = request.headers().firstHeader(PING_USER_HEADER);
+            // ServerRequest.from() already copied the original headers: replace, don't append
+            builder.headers(headers -> {
+                if (user != null) {
+                    headers.set(PING_USER_HEADER, user);
                 }
-            }
-
+                headers.remove(HttpHeaders.COOKIE);
+            });
             return next.handle(builder.build());
         };
     }

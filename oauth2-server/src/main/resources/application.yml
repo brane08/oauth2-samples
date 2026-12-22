@@ -1,7 +1,13 @@
 server:
   address: 127.0.0.1
   port: 8077
-  forward-headers-strategy: framework
+  # Boot 4.2+: replaces the deprecated server.forward-headers-strategy (framework filter; prefix kept as before)
+  request:
+    header:
+      forwarded:
+        strategy: framework
+        naming: x-forwarded
+        use-prefix: true
   ssl:
     key-store-type: PKCS12
     key-store: "${user.dir}/../certs/services.p12"
@@ -73,3 +79,11 @@ sas:
   gateway-url: https://sso.example.local:8040
   issuer: https://auth.example.local:8077
   default-client-secret: "${DEFAULT_CLIENT_SECRET}"
+
+# The GATEWAY_SSO cookie is an HS256 assertion the gateway signs with this shared secret
+# (at least 32 bytes). There is no default: startup fails until SSO_ASSERTION_SECRET is set.
+sso:
+  assertion:
+    secret: "${SSO_ASSERTION_SECRET:}"
+    issuer: sso-gateway
+    audience: oauth2-server

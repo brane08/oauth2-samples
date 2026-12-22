@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.github.brane08.oauth2</groupId>
+    <artifactId>oauth2-samples</artifactId>
+    <version>0.1</version>
+  </parent>
+
+  <artifactId>e2e-tests</artifactId>
+  <packaging>jar</packaging>
+  <name>e2e-tests</name>
+  <description>
+    Black-box tests over HTTPS against the docker compose stack. Only built with -Pe2e.
+  </description>
+
+  <properties>
+    <java.version>25</java.version>
+    <!-- no production code here; nothing to measure -->
+    <jacoco.skip>true</jacoco.skip>
+    <maven.deploy.skip>true</maven.deploy.skip>
+    <!-- -De2e.external=true: use an already running stack, don't start/stop compose -->
+    <e2e.external>false</e2e.external>
+    <!-- -De2e.keep=true: leave the stack running after the tests -->
+    <e2e.keep>false</e2e.keep>
+    <!-- -De2e.build=false: reuse the images of an earlier run (offline / Docker Hub 429) -->
+    <e2e.build>true</e2e.build>
+    <!-- compose project; default: oauth2-samples-e2e, or oauth2-samples with e2e.external -->
+    <e2e.project></e2e.project>
+    <skipTests>false</skipTests>
+    <skipITs>${skipTests}</skipITs>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>tools.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- build order only (transitives excluded, kept off the test classpath below): the
+         reactor packages the app jars that the "prebuilt" images copy before this runs -->
+    <dependency>
+      <groupId>com.github.brane08.oauth2</groupId>
+      <artifactId>oauth2-server</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.github.brane08.oauth2</groupId>
+      <artifactId>sso-gateway-mvc</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.github.brane08.oauth2</groupId>
+      <artifactId>sso-client1</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.github.brane08.oauth2</groupId>
+      <artifactId>sso-client2</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.github.brane08.oauth2</groupId>
+      <artifactId>sso-client3</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- all tests here are *IT and run in integration-test via failsafe -->
+          <skip>true</skip>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <executions>
+          <execution>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+          </execution>
+        </executions>
+        <configuration>
+          <!-- -DskipTests / -DskipITs: build the module without starting the stack -->
+          <skipITs>${skipITs}</skipITs>
+          <!-- the classpath above holds the app fat jars: keep them off the test JVM -->
+          <classpathDependencyExcludes>
+            <classpathDependencyExclude>com.github.brane08.oauth2:oauth2-server</classpathDependencyExclude>
+            <classpathDependencyExclude>com.github.brane08.oauth2:sso-gateway-mvc</classpathDependencyExclude>
+            <classpathDependencyExclude>com.github.brane08.oauth2:sso-client1</classpathDependencyExclude>
+            <classpathDependencyExclude>com.github.brane08.oauth2:sso-client2</classpathDependencyExclude>
+            <classpathDependencyExclude>com.github.brane08.oauth2:sso-client3</classpathDependencyExclude>
+          </classpathDependencyExcludes>
+          <systemPropertyVariables>
+            <e2e.root>${project.basedir}/..</e2e.root>
+            <e2e.external>${e2e.external}</e2e.external>
+            <e2e.keep>${e2e.keep}</e2e.keep>
+            <e2e.build>${e2e.build}</e2e.build>
+            <e2e.project>${e2e.project}</e2e.project>
+            <!-- resolve *.example.local to 127.0.0.1 without editing /etc/hosts -->
+            <jdk.net.hosts.file>${project.build.testOutputDirectory}/e2e-hosts</jdk.net.hosts.file>
+          </systemPropertyVariables>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

@@ -1,4 +1,4 @@
-create schema oauth2;
+create schema if not exists oauth2;
 
 create table oauth2.users
 (

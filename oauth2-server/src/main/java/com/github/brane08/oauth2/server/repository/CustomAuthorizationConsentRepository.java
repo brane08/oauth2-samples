@@ -9,6 +9,4 @@ import java.util.Optional;
 @Repository
 public interface CustomAuthorizationConsentRepository extends ListCrudRepository<CustomAuthorizationConsent, String> {
     Optional<CustomAuthorizationConsent> findByRegisteredClientIdAndPrincipalName(String registeredClientId, String principalName);
-
-    void deleteByRegisteredClientIdAndPrincipalName(String registeredClientId, String principalName);
 }

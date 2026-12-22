@@ -25,13 +25,13 @@ public interface CustomAuthorizationRepository extends ListCrudRepository<Custom
 
     Optional<CustomAuthorization> findByDeviceCodeValue(String deviceCode);
 
-    @Query("select a from oauth2_authorization a where a.state = :token" +
-            " or a.authorization_code_value = :token" +
-            " or a.access_token_value = :token" +
-            " or a.refresh_token_value = :token" +
-            " or a.oidc_id_token_value = :token" +
-            " or a.user_code_value = :token" +
-            " or a.device_code_value = :token"
+    @Query("select * from oauth2_authorization where state = :token" +
+            " or authorization_code_value = :token" +
+            " or access_token_value = :token" +
+            " or refresh_token_value = :token" +
+            " or oidc_id_token_value = :token" +
+            " or user_code_value = :token" +
+            " or device_code_value = :token"
     )
     Optional<CustomAuthorization> findByStateOrAuthorizationCodeValueOrAccessTokenValueOrRefreshTokenValueOrOidcIdTokenValueOrUserCodeValueOrDeviceCodeValue(@Param("token") String token);
 }
